@@ -34,6 +34,7 @@
           <td>{{ task.completion_pct }}%</td>
           <td>{{ task.state(today).value }}</td>
           <td>
+            {% if not task.is_complete() %}<a href="{{ url_for('tasks.log_work') }}">Log work</a> | {% endif %}
             {% if not task.is_complete() %}<a href="{{ url_for('tasks.edit_task', task_id=task.id) }}">Edit</a> | {% endif %}
             <a href="{{ url_for('tasks.delete_task', task_id=task.id) }}">Delete</a>
           </td>
