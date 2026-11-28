@@ -1,3 +1,6 @@
+# Test cases given by AI
+# Prompt "given design doc" write me tests that cover all functionality of the schedule services, including edge cases and error handling. Use pytest. Make sure that the tests are comprehensive and when given impossible test case to test failures make sure overdue tasks are of the lowest priority possible. 
+
 from datetime import date, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
