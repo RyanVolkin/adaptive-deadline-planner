@@ -58,13 +58,19 @@ class Scheduler:
                     break
                 if remaining[task.id] == 0:
                     continue
-                window = windows[task.id]
-                window_index = bisect_left(window, current_day)
-                if window_index == len(window) or window[window_index] != current_day:
-                    continue
-                days_left = len(window) - window_index
-                target = (remaining[task.id] + days_left - 1) // days_left
-                assigned = min(target, remaining[task.id], capacity_left)
+                if task.deadline == current_day:
+                    assigned = min(remaining[task.id], capacity_left)
+                else:
+                    window = windows[task.id]
+                    window_index = bisect_left(window, current_day)
+                    if (
+                        window_index == len(window)
+                        or window[window_index] != current_day
+                    ):
+                        continue
+                    days_left = len(window) - window_index
+                    target = (remaining[task.id] + days_left - 1) // days_left
+                    assigned = min(target, remaining[task.id], capacity_left)
                 self._assign(
                     entries, current_day, task.id,
                     assigned,
@@ -80,19 +86,6 @@ class Scheduler:
                 window = windows[task.id]
                 window_index = bisect_left(window, current_day)
                 if window_index == len(window) or window[window_index] != current_day:
-                    continue
-                assigned = min(remaining[task.id], capacity_left)
-                self._assign(
-                    entries, current_day, task.id,
-                    assigned,
-                )
-                remaining[task.id] -= assigned
-                capacity_left -= assigned
-
-            for task in task_order:
-                if capacity_left == 0:
-                    break
-                if task.deadline != current_day or remaining[task.id] == 0:
                     continue
                 assigned = min(remaining[task.id], capacity_left)
                 self._assign(

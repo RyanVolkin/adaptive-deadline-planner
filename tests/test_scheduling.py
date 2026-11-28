@@ -122,6 +122,24 @@ def test_deadline_day_is_used_only_for_work_that_does_not_fit_before_it():
     ]
 
 
+def test_deadline_day_capacity_goes_to_due_task_before_later_deadline_tasks():
+    deadline = TODAY + timedelta(days=1)
+    entries = Scheduler().generate(
+        [
+            task(1, deadline, remaining_work=120),
+            task(2, deadline + timedelta(days=2), remaining_work=60),
+        ],
+        availability_for_dates({TODAY: 60, deadline: 60}),
+        TODAY,
+        set(),
+    )
+
+    assert entries == [
+        ScheduleEntry(TODAY, 1, 60),
+        ScheduleEntry(deadline, 1, 60),
+    ]
+
+
 def test_due_today_uses_deadline_day():
     entries = Scheduler().generate(
         [task(1, TODAY, remaining_work=60)],
