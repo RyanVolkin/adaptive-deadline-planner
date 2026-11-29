@@ -11,7 +11,7 @@ class ProgressService:
         self.transaction = transaction
         self.clock = clock
 
-    def validate(self, task, minutes, pct):
+    def validate(self, task, minutes, pct, done_today=True):
         errors = {}
         if task.is_complete():
             errors["task"] = "This task is already completed."
@@ -25,19 +25,28 @@ class ProgressService:
             errors["completion_pct"] = "Completion cannot go backwards."
         elif minutes == 0 and pct == task.completion_pct:
             errors["minutes"] = "Add time or increase the completion percentage."
+        # AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt
+        if type(done_today) is not bool:
+            errors["done_today"] = "Choose whether the work was done today or earlier."
         return errors
 
-    def record_work(self, user_id, task_id, minutes, pct):
+    def record_work(self, user_id, task_id, minutes, pct, done_today=True):
         with self.transaction():
             task = self.tasks.get(user_id, task_id)
             if task is None:
                 raise TaskNotFound({"task": "Task not found."})
-            errors = self.validate(task, minutes, pct)
+            errors = self.validate(task, minutes, pct, done_today)
             if errors:
                 raise ValueError(errors)
 
             now = self.clock()
-            self.work_records.insert(user_id, WorkRecord(task_id, minutes, pct, now))
+            # AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt
+            # Work done today is stored with today's date so the scheduler can
+            # subtract it from today's availability.
+            work_date = now.date() if done_today else None
+            self.work_records.insert(
+                user_id, WorkRecord(task_id, minutes, pct, now, work_date=work_date)
+            )
             actual = self.work_records.sum_minutes(user_id, task_id)
             task.completion_pct = pct
             task.updated_at = now

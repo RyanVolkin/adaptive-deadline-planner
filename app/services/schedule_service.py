@@ -10,6 +10,7 @@ class ScheduleService:
         scheduler,
         risk_detector=None,
         clock=date.today,
+        work_records=None,
     ):
         self.task_repo = task_repo
         self.availability_service = availability_service
@@ -17,6 +18,7 @@ class ScheduleService:
         self.scheduler = scheduler
         self.risk_detector = risk_detector
         self.clock = clock
+        self.work_records = work_records
 
     def regenerate(self, user_id, today=None):
         if not self.availability_service.has_availability(user_id):
@@ -31,17 +33,20 @@ class ScheduleService:
             f"availability={availability}",
             flush=True,
         )
+        # AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt
+        used_today = self._minutes_used_today(user_id, today)
         if self.risk_detector is None:
             at_risk_ids = set()
         else:
             at_risk_ids = {
                 alert.task.id
                 for alert in self.risk_detector.at_risk_tasks(
-                    tasks, availability, today
+                    tasks, availability, today, minutes_used_today=used_today
                 )
             }
         entries = self.scheduler.generate(
-            tasks, availability, today, at_risk_ids
+            tasks, availability, today, at_risk_ids,
+            minutes_used_today=used_today,
         )
         self.schedule_repo.replace_for_user(user_id, entries)
         print(
@@ -98,5 +103,12 @@ class ScheduleService:
 
         availability = self.availability_service.get_week(user_id)
         return missed + self.risk_detector.at_risk_tasks(
-            tasks, availability, today
+            tasks, availability, today,
+            minutes_used_today=self._minutes_used_today(user_id, today),
         )
+
+    # AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt
+    def _minutes_used_today(self, user_id, today):
+        if self.work_records is None:
+            return 0
+        return self.work_records.minutes_on_date(user_id, today)

@@ -153,6 +153,11 @@ def test_task_pages_use_configured_local_date(monkeypatch):
     monkeypatch.setattr(task_routes, "_task_service", lambda: SimpleNamespace(
         list_tasks=lambda user_id: [task],
     ))
+    # Updated by AI (Claude Opus 5.5), Prompts/prompt1.txt: the Tasks page now
+    # also asks the schedule service for deadline alerts.
+    monkeypatch.setattr(task_routes, "_schedule_service", lambda: SimpleNamespace(
+        get_alerts=lambda user_id, today: [],
+    ))
     app = create_app({
         "TESTING": True, "SECRET_KEY": "test", "SUPABASE_CLIENT": FakeAuthClient(),
         "APP_TIMEZONE": "America/New_York",

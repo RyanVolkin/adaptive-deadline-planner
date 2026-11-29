@@ -9,14 +9,7 @@ from app.routes.tasks import tasks_bp
 from app.routes.availability import availability_bp
 from app.db import close_db
 from app.db import get_db
-from app.domain.scheduling import Scheduler
-from app.repositories import (
-    AvailabilityRepository,
-    ScheduleRepository,
-    TaskRepository,
-)
-from app.services.availability_service import AvailabilityService
-from app.services.schedule_service import ScheduleService
+from app.services.factory import build_schedule_service, local_today
 
 
 def create_app(test_config=None):
@@ -52,17 +45,13 @@ def create_app(test_config=None):
         if not user_id:
             return render_template("index.html", user_id=None)
 
+        # AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt
+        # The shared factory adds the risk detector, so alerts now appear, and
+        # "today" uses APP_TIMEZONE like the rest of the app.
         connection = get_db()
-        availability_service = AvailabilityService(
-            AvailabilityRepository(connection), None, None
-        )
-        schedule_service = ScheduleService(
-            TaskRepository(connection),
-            availability_service,
-            ScheduleRepository(connection),
-            Scheduler(),
-        )
-        today = date.today()
+        schedule_service = build_schedule_service(connection)
+        availability_service = schedule_service.availability_service
+        today = local_today()
         view = request.args.get("view", "daily")
         if view not in {"daily", "weekly"}:
             view = "daily"

@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import datetime
 import secrets
 from zoneinfo import ZoneInfo
 
@@ -6,21 +6,16 @@ from flask import Blueprint, abort, current_app, flash, redirect, render_templat
 
 from app.db import get_db, transaction
 from app.domain.estimation import EstimationEngine
-from app.repositories import (
-    AvailabilityRepository,
-    ScheduleRepository,
-    TaskRepository,
-    WorkRecordRepository,
-)
+from app.repositories import TaskRepository, WorkRecordRepository
 from app.domain.task import PRIORITIES, TASK_TYPES
-from app.domain.scheduling import Scheduler
-from app.services.availability_service import AvailabilityService
+from app.services.factory import build_schedule_service
 from app.services.progress_service import ProgressService
-from app.services.schedule_service import ScheduleService
 from app.services.task_service import TaskNotFound, TaskService
 
 
 tasks_bp = Blueprint("tasks", __name__, url_prefix="/tasks")
+# AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt
+DONE_WHEN_CHOICES = ("today", "earlier")
 
 
 @tasks_bp.app_template_filter("hours_minutes")
@@ -33,41 +28,34 @@ def _now():
     return datetime.now(ZoneInfo(current_app.config["APP_TIMEZONE"]))
 
 
+# AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt
+# The services below now share build_schedule_service, which adds the risk
+# detector and today's logged work to every schedule update.
+def _schedule_service():
+    connection = get_db()
+    return build_schedule_service(
+        connection, lambda: transaction(connection, session["user_id"])
+    )
+
+
 def _task_service():
     connection = get_db()
     transaction_for_user = lambda: transaction(connection, session["user_id"])
-    availability_service = AvailabilityService(
-        AvailabilityRepository(connection), None, transaction_for_user
-    )
-    schedule_service = ScheduleService(
-        TaskRepository(connection),
-        availability_service,
-        ScheduleRepository(connection),
-        Scheduler(),
-    )
     return TaskService(
         TaskRepository(connection), WorkRecordRepository(connection),
-        EstimationEngine(), schedule_service, transaction_for_user, clock=_now,
+        EstimationEngine(), build_schedule_service(connection, transaction_for_user),
+        transaction_for_user, clock=_now,
     )
 
 
 def _progress_service():
     connection = get_db()
     transaction_for_user = lambda: transaction(connection, session["user_id"])
-    availability_service = AvailabilityService(
-        AvailabilityRepository(connection), None, transaction_for_user
-    )
-    schedule_service = ScheduleService(
-        TaskRepository(connection),
-        availability_service,
-        ScheduleRepository(connection),
-        Scheduler(),
-    )
     return ProgressService(
         TaskRepository(connection),
         WorkRecordRepository(connection),
         EstimationEngine(),
-        schedule_service,
+        build_schedule_service(connection, transaction_for_user),
         transaction_for_user,
         clock=_now,
     )
@@ -95,9 +83,12 @@ def _form(data, errors=None, task_id=None):
 
 @tasks_bp.get("")
 def list_tasks():
+    today = _now().date()
     return render_template(
         "tasks.html", tasks=_task_service().list_tasks(session["user_id"]),
-        today=_now().date(),
+        today=today,
+        # AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt
+        alerts=_schedule_service().get_alerts(session["user_id"], today),
     )
 
 
@@ -126,11 +117,16 @@ def log_task_work(task_id):
         completion_pct = int(form_data.get("completion_pct", ""))
     except ValueError:
         errors["completion_pct"] = "Enter a whole percentage between 0 and 100."
+    # AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt
+    done_when = form_data.get("done_when")
+    if done_when not in DONE_WHEN_CHOICES:
+        errors["done_today"] = "Choose whether the work was done today or earlier."
 
     if not errors:
         try:
             service.record_work(
-                session["user_id"], task_id, minutes, completion_pct
+                session["user_id"], task_id, minutes, completion_pct,
+                done_today=done_when == "today",
             )
         except TaskNotFound:
             abort(404)

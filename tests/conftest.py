@@ -35,6 +35,9 @@ def db_url():
                 
                 migration = Path(__file__).resolve().parents[1] / "sql/002_availability.sql"
                 connection.execute(migration.read_text())
+
+                migration = Path(__file__).resolve().parents[1] / "sql/003_work_date.sql"
+                connection.execute(migration.read_text())
             yield url
         finally:
             admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))

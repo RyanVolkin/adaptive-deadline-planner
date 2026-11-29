@@ -70,12 +70,14 @@ def test_log_work_records_minutes_and_progress(monkeypatch):
             "csrf_token": csrf_token(client),
             "minutes": "45",
             "completion_pct": "50",
+            "done_when": "today",
         },
     )
 
     assert response.status_code == 302
     assert response.headers["Location"] == "/tasks/log-work"
-    service.record_work.assert_called_once_with(USER_ID, 1, 45, 50)
+    # Updated by AI (Claude Opus 5.5), Prompts/prompt1.txt: done_today added.
+    service.record_work.assert_called_once_with(USER_ID, 1, 45, 50, done_today=True)
 
 
 def test_log_work_validation_preserves_input(monkeypatch):
@@ -91,6 +93,7 @@ def test_log_work_validation_preserves_input(monkeypatch):
             "csrf_token": csrf_token(client),
             "minutes": "45",
             "completion_pct": "10",
+            "done_when": "today",
         },
     )
 
