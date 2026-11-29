@@ -1,0 +1,16 @@
+{# AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt #}
+{% if alerts %}
+  <div class="form-errors deadline-alerts" role="alert">
+    <strong>Needs attention</strong>
+    <ul>
+      {% for alert in alerts %}
+        <li class="deadline-alert deadline-alert-{{ alert.kind }}">
+          {{ alert.message }}
+          {% if alert.kind == "missed" %}
+            <a href="{{ url_for('tasks.edit_task', task_id=alert.task.id) }}">Reschedule</a>
+          {% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+  </div>
+{% endif %}

@@ -1,0 +1,1868 @@
+diff --git a/app/__init__.py b/app/__init__.py
+index 646d3bd..340a703 100644
+--- a/app/__init__.py
++++ b/app/__init__.py
+@@ -9,14 +9,7 @@ from app.routes.tasks import tasks_bp
+ from app.routes.availability import availability_bp
+ from app.db import close_db
+ from app.db import get_db
+-from app.domain.scheduling import Scheduler
+-from app.repositories import (
+-    AvailabilityRepository,
+-    ScheduleRepository,
+-    TaskRepository,
+-)
+-from app.services.availability_service import AvailabilityService
+-from app.services.schedule_service import ScheduleService
++from app.services.factory import build_schedule_service, local_today
+ 
+ 
+ def create_app(test_config=None):
+@@ -52,17 +45,13 @@ def create_app(test_config=None):
+         if not user_id:
+             return render_template("index.html", user_id=None)
+ 
++        # AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt
++        # The shared factory adds the risk detector, so alerts now appear, and
++        # "today" uses APP_TIMEZONE like the rest of the app.
+         connection = get_db()
+-        availability_service = AvailabilityService(
+-            AvailabilityRepository(connection), None, None
+-        )
+-        schedule_service = ScheduleService(
+-            TaskRepository(connection),
+-            availability_service,
+-            ScheduleRepository(connection),
+-            Scheduler(),
+-        )
+-        today = date.today()
++        schedule_service = build_schedule_service(connection)
++        availability_service = schedule_service.availability_service
++        today = local_today()
+         view = request.args.get("view", "daily")
+         if view not in {"daily", "weekly"}:
+             view = "daily"
+diff --git a/app/domain/risk.py b/app/domain/risk.py
+new file mode 100644
+index 0000000..be0a55e
+--- /dev/null
++++ b/app/domain/risk.py
+@@ -0,0 +1,106 @@
++# AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt
++from dataclasses import dataclass
++from datetime import date, timedelta
++from itertools import groupby
++
++from app.domain.task import Task
++
++
++# ALERT-2: a deadline is at risk when the spare time left before it is this
++# many minutes or fewer (TC-5.03: a 300-minute buffer is at risk, 301 is not).
++RISK_BUFFER_MINUTES = 300
++
++MISSED = "missed"
++AT_RISK = "at_risk"
++
++
++def format_minutes(total):
++    hours, minutes = divmod(abs(total), 60)
++    return f"{hours}h {minutes:02d}m"
++
++
++def format_day(day):
++    return f"{day.strftime('%b')} {day.day}"
++
++
++@dataclass(frozen=True)
++class DeadlineAlert:
++    kind: str
++    task: Task
++    message: str
++    buffer: int | None = None
++
++
++class RiskDetector:
++    """Finds missed deadlines and deadlines without enough spare time."""
++
++    def __init__(self, buffer_minutes=RISK_BUFFER_MINUTES):
++        self.buffer_minutes = buffer_minutes
++
++    def missed_deadlines(self, tasks, today):
++        missed = sorted(
++            (task for task in tasks
++             if not task.is_complete() and task.deadline < today),
++            key=lambda task: (task.deadline, task.id),
++        )
++        return [
++            DeadlineAlert(
++                MISSED, task,
++                f"{task.name} was due {format_day(task.deadline)} and is not "
++                "finished. Edit the task to choose a new deadline.",
++            )
++            for task in missed
++        ]
++
++    def at_risk_tasks(self, tasks, availability, today, minutes_used_today=0):
++        upcoming = sorted(
++            (task for task in tasks
++             if not task.is_complete()
++             and task.remaining_work > 0
++             and task.deadline >= today),
++            key=lambda task: (task.deadline, task.id),
++        )
++        alerts = []
++        available = 0
++        work_due = 0
++        next_day = today
++        # Check each deadline against all work due on or before it, using the
++        # time available from today through that deadline.
++        for deadline, group in groupby(upcoming, key=lambda task: task.deadline):
++            group = list(group)
++            while next_day <= deadline:
++                available += self._capacity(
++                    availability, next_day, today, minutes_used_today
++                )
++                next_day += timedelta(days=1)
++            work_due += sum(task.remaining_work for task in group)
++            buffer = available - work_due
++            if buffer <= self.buffer_minutes:
++                alerts.extend(
++                    DeadlineAlert(
++                        AT_RISK, task,
++                        self._risk_message(task, deadline, work_due, available, buffer),
++                        buffer,
++                    )
++                    for task in group
++                )
++        return alerts
++
++    @staticmethod
++    def _capacity(availability, day, today, minutes_used_today):
++        capacity = availability[day.weekday()]
++        if day == today:
++            capacity -= minutes_used_today
++        return max(0, capacity)
++
++    @staticmethod
++    def _risk_message(task, deadline, work_due, available, buffer):
++        if buffer < 0:
++            spare = f"you are short by {format_minutes(buffer)}"
++        else:
++            spare = f"leaving only {format_minutes(buffer)} to spare"
++        return (
++            f"{task.name} is at risk: {format_minutes(work_due)} of work is due "
++            f"by {format_day(deadline)} and {format_minutes(available)} is "
++            f"available, {spare}."
++        )
+diff --git a/app/domain/scheduling.py b/app/domain/scheduling.py
+index 4de1903..bf16ff8 100644
+--- a/app/domain/scheduling.py
++++ b/app/domain/scheduling.py
+@@ -17,7 +17,8 @@ class ScheduleEntry:
+ class Scheduler:
+     _PRIORITY_ORDER = {"high": 0, "medium": 1, "low": 2}
+ 
+-    def generate(self, tasks, availability, today, at_risk_ids):
++    def generate(self, tasks, availability, today, at_risk_ids,
++                 minutes_used_today=0):
+         schedulable = [
+             task for task in tasks
+             if task.remaining_work > 0 and task.deadline >= today
+@@ -33,6 +34,9 @@ class Scheduler:
+         while current_day <= latest_deadline:
+             capacities[current_day] = availability[current_day.weekday()]
+             current_day += timedelta(days=1)
++        # AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt
++        # Work logged as done today has already used part of today's time.
++        capacities[today] = max(0, capacities[today] - minutes_used_today)
+ 
+         capacity_days = sorted(
+             day for day, capacity in capacities.items() if capacity > 0
+diff --git a/app/domain/work_record.py b/app/domain/work_record.py
+index 9dbb106..3d65ae9 100644
+--- a/app/domain/work_record.py
++++ b/app/domain/work_record.py
+@@ -1,5 +1,5 @@
+ from dataclasses import dataclass
+-from datetime import datetime
++from datetime import date, datetime
+ 
+ 
+ @dataclass
+@@ -9,3 +9,7 @@ class WorkRecord:
+     completion_pct: int
+     created_at: datetime
+     id: int | None = None
++    # AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt
++    # The local date the work was done when the user chose "Done today";
++    # None when the work was done on an earlier day.
++    work_date: date | None = None
+diff --git a/app/repositories/work_record_repository.py b/app/repositories/work_record_repository.py
+index ad5b5fd..080801b 100644
+--- a/app/repositories/work_record_repository.py
++++ b/app/repositories/work_record_repository.py
+@@ -7,10 +7,12 @@ class WorkRecordRepository:
+ 
+     def insert(self, user_id, record):
+         row = self.connection.execute(
+-            """INSERT INTO public.work_records (task_id, minutes, completion_pct, created_at)
+-               SELECT id, %s, %s, %s FROM public.tasks
++            """INSERT INTO public.work_records
++                   (task_id, minutes, completion_pct, created_at, work_date)
++               SELECT id, %s, %s, %s, %s FROM public.tasks
+                WHERE user_id = %s AND id = %s RETURNING id""",
+-            (record.minutes, record.completion_pct, record.created_at, user_id, record.task_id),
++            (record.minutes, record.completion_pct, record.created_at,
++             record.work_date, user_id, record.task_id),
+         ).fetchone()
+         if row is None:
+             raise ValueError({"task": "Task not found."})
+@@ -18,7 +20,8 @@ class WorkRecordRepository:
+ 
+     def list_for_task(self, user_id, task_id):
+         rows = self.connection.execute(
+-            """SELECT w.id, w.task_id, w.minutes, w.completion_pct, w.created_at
++            """SELECT w.id, w.task_id, w.minutes, w.completion_pct, w.created_at,
++                      w.work_date
+                FROM public.work_records w JOIN public.tasks t ON t.id = w.task_id
+                WHERE t.user_id = %s AND t.id = %s ORDER BY w.created_at, w.id""",
+             (user_id, task_id),
+@@ -34,3 +37,14 @@ class WorkRecordRepository:
+             (user_id, task_id),
+         ).fetchone()
+         return row["minutes"]
++
++    # AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt
++    def minutes_on_date(self, user_id, work_date):
++        row = self.connection.execute(
++            """SELECT COALESCE(SUM(work_records.minutes), 0) AS minutes
++               FROM public.work_records
++               JOIN public.tasks ON tasks.id = work_records.task_id
++               WHERE tasks.user_id = %s AND work_records.work_date = %s""",
++            (user_id, work_date),
++        ).fetchone()
++        return row["minutes"]
+diff --git a/app/routes/availability.py b/app/routes/availability.py
+index 664d55f..fd2a6c5 100644
+--- a/app/routes/availability.py
++++ b/app/routes/availability.py
+@@ -2,32 +2,21 @@ import secrets
+ from flask import Blueprint, abort, flash, redirect, render_template, request, session, url_for
+ from app.db import get_db, transaction
+ from app.domain.availability import WEEKDAYS
+-from app.domain.scheduling import Scheduler
+-from app.repositories import (
+-    AvailabilityRepository,
+-    ScheduleRepository,
+-    TaskRepository,
+-)
+-from app.services.availability_service import AvailabilityService
+-from app.services.schedule_service import ScheduleService
++from app.services.factory import build_schedule_service
+ 
+ 
+ availability_bp = Blueprint("availability", __name__, url_prefix="/availability")
+ 
++# AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt
++# Uses the shared factory so saving availability also applies the risk
++# detector and today's logged work.
+ def _availability_service():
+     connection = get_db()
+-    transaction_for_user = lambda: transaction(connection, session["user_id"])
+-    availability_service = AvailabilityService(
+-        AvailabilityRepository(connection),
+-        None,
+-        transaction_for_user,
+-    )
+-    availability_service.schedules = ScheduleService(
+-        TaskRepository(connection),
+-        availability_service,
+-        ScheduleRepository(connection),
+-        Scheduler(),
++    schedule_service = build_schedule_service(
++        connection, lambda: transaction(connection, session["user_id"])
+     )
++    availability_service = schedule_service.availability_service
++    availability_service.schedules = schedule_service
+     return availability_service
+ @availability_bp.before_request    
+ def require_login_and_check_form():
+diff --git a/app/routes/tasks.py b/app/routes/tasks.py
+index 1cd1de8..8cfe89e 100644
+--- a/app/routes/tasks.py
++++ b/app/routes/tasks.py
+@@ -1,4 +1,4 @@
+-from datetime import date, datetime
++from datetime import datetime
+ import secrets
+ from zoneinfo import ZoneInfo
+ 
+@@ -6,21 +6,16 @@ from flask import Blueprint, abort, current_app, flash, redirect, render_templat
+ 
+ from app.db import get_db, transaction
+ from app.domain.estimation import EstimationEngine
+-from app.repositories import (
+-    AvailabilityRepository,
+-    ScheduleRepository,
+-    TaskRepository,
+-    WorkRecordRepository,
+-)
++from app.repositories import TaskRepository, WorkRecordRepository
+ from app.domain.task import PRIORITIES, TASK_TYPES
+-from app.domain.scheduling import Scheduler
+-from app.services.availability_service import AvailabilityService
++from app.services.factory import build_schedule_service
+ from app.services.progress_service import ProgressService
+-from app.services.schedule_service import ScheduleService
+ from app.services.task_service import TaskNotFound, TaskService
+ 
+ 
+ tasks_bp = Blueprint("tasks", __name__, url_prefix="/tasks")
++# AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt
++DONE_WHEN_CHOICES = ("today", "earlier")
+ 
+ 
+ @tasks_bp.app_template_filter("hours_minutes")
+@@ -33,41 +28,34 @@ def _now():
+     return datetime.now(ZoneInfo(current_app.config["APP_TIMEZONE"]))
+ 
+ 
++# AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt
++# The services below now share build_schedule_service, which adds the risk
++# detector and today's logged work to every schedule update.
++def _schedule_service():
++    connection = get_db()
++    return build_schedule_service(
++        connection, lambda: transaction(connection, session["user_id"])
++    )
++
++
+ def _task_service():
+     connection = get_db()
+     transaction_for_user = lambda: transaction(connection, session["user_id"])
+-    availability_service = AvailabilityService(
+-        AvailabilityRepository(connection), None, transaction_for_user
+-    )
+-    schedule_service = ScheduleService(
+-        TaskRepository(connection),
+-        availability_service,
+-        ScheduleRepository(connection),
+-        Scheduler(),
+-    )
+     return TaskService(
+         TaskRepository(connection), WorkRecordRepository(connection),
+-        EstimationEngine(), schedule_service, transaction_for_user, clock=_now,
++        EstimationEngine(), build_schedule_service(connection, transaction_for_user),
++        transaction_for_user, clock=_now,
+     )
+ 
+ 
+ def _progress_service():
+     connection = get_db()
+     transaction_for_user = lambda: transaction(connection, session["user_id"])
+-    availability_service = AvailabilityService(
+-        AvailabilityRepository(connection), None, transaction_for_user
+-    )
+-    schedule_service = ScheduleService(
+-        TaskRepository(connection),
+-        availability_service,
+-        ScheduleRepository(connection),
+-        Scheduler(),
+-    )
+     return ProgressService(
+         TaskRepository(connection),
+         WorkRecordRepository(connection),
+         EstimationEngine(),
+-        schedule_service,
++        build_schedule_service(connection, transaction_for_user),
+         transaction_for_user,
+         clock=_now,
+     )
+@@ -95,9 +83,12 @@ def _form(data, errors=None, task_id=None):
+ 
+ @tasks_bp.get("")
+ def list_tasks():
++    today = _now().date()
+     return render_template(
+         "tasks.html", tasks=_task_service().list_tasks(session["user_id"]),
+-        today=_now().date(),
++        today=today,
++        # AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt
++        alerts=_schedule_service().get_alerts(session["user_id"], today),
+     )
+ 
+ 
+@@ -126,11 +117,16 @@ def log_task_work(task_id):
+         completion_pct = int(form_data.get("completion_pct", ""))
+     except ValueError:
+         errors["completion_pct"] = "Enter a whole percentage between 0 and 100."
++    # AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt
++    done_when = form_data.get("done_when")
++    if done_when not in DONE_WHEN_CHOICES:
++        errors["done_today"] = "Choose whether the work was done today or earlier."
+ 
+     if not errors:
+         try:
+             service.record_work(
+-                session["user_id"], task_id, minutes, completion_pct
++                session["user_id"], task_id, minutes, completion_pct,
++                done_today=done_when == "today",
+             )
+         except TaskNotFound:
+             abort(404)
+diff --git a/app/services/factory.py b/app/services/factory.py
+new file mode 100644
+index 0000000..397e16b
+--- /dev/null
++++ b/app/services/factory.py
+@@ -0,0 +1,41 @@
++# AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt
++# One place to build the schedule service, so every page uses the same risk
++# detector, the same work records and the same local date.
++from datetime import datetime
++from zoneinfo import ZoneInfo
++
++from flask import current_app
++
++from app.domain.risk import RiskDetector
++from app.domain.scheduling import Scheduler
++from app.repositories import (
++    AvailabilityRepository,
++    ScheduleRepository,
++    TaskRepository,
++    WorkRecordRepository,
++)
++from app.services.availability_service import AvailabilityService
++from app.services.schedule_service import ScheduleService
++
++
++def local_now():
++    return datetime.now(ZoneInfo(current_app.config["APP_TIMEZONE"]))
++
++
++def local_today():
++    return local_now().date()
++
++
++def build_schedule_service(connection, transaction_for_user=None):
++    availability_service = AvailabilityService(
++        AvailabilityRepository(connection), None, transaction_for_user
++    )
++    return ScheduleService(
++        TaskRepository(connection),
++        availability_service,
++        ScheduleRepository(connection),
++        Scheduler(),
++        risk_detector=RiskDetector(),
++        clock=local_today,
++        work_records=WorkRecordRepository(connection),
++    )
+diff --git a/app/services/progress_service.py b/app/services/progress_service.py
+index b07aad5..3df7ca3 100644
+--- a/app/services/progress_service.py
++++ b/app/services/progress_service.py
+@@ -11,7 +11,7 @@ class ProgressService:
+         self.transaction = transaction
+         self.clock = clock
+ 
+-    def validate(self, task, minutes, pct):
++    def validate(self, task, minutes, pct, done_today=True):
+         errors = {}
+         if task.is_complete():
+             errors["task"] = "This task is already completed."
+@@ -25,19 +25,28 @@ class ProgressService:
+             errors["completion_pct"] = "Completion cannot go backwards."
+         elif minutes == 0 and pct == task.completion_pct:
+             errors["minutes"] = "Add time or increase the completion percentage."
++        # AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt
++        if type(done_today) is not bool:
++            errors["done_today"] = "Choose whether the work was done today or earlier."
+         return errors
+ 
+-    def record_work(self, user_id, task_id, minutes, pct):
++    def record_work(self, user_id, task_id, minutes, pct, done_today=True):
+         with self.transaction():
+             task = self.tasks.get(user_id, task_id)
+             if task is None:
+                 raise TaskNotFound({"task": "Task not found."})
+-            errors = self.validate(task, minutes, pct)
++            errors = self.validate(task, minutes, pct, done_today)
+             if errors:
+                 raise ValueError(errors)
+ 
+             now = self.clock()
+-            self.work_records.insert(user_id, WorkRecord(task_id, minutes, pct, now))
++            # AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt
++            # Work done today is stored with today's date so the scheduler can
++            # subtract it from today's availability.
++            work_date = now.date() if done_today else None
++            self.work_records.insert(
++                user_id, WorkRecord(task_id, minutes, pct, now, work_date=work_date)
++            )
+             actual = self.work_records.sum_minutes(user_id, task_id)
+             task.completion_pct = pct
+             task.updated_at = now
+diff --git a/app/services/schedule_service.py b/app/services/schedule_service.py
+index 87e3eb8..763ba58 100644
+--- a/app/services/schedule_service.py
++++ b/app/services/schedule_service.py
+@@ -10,6 +10,7 @@ class ScheduleService:
+         scheduler,
+         risk_detector=None,
+         clock=date.today,
++        work_records=None,
+     ):
+         self.task_repo = task_repo
+         self.availability_service = availability_service
+@@ -17,6 +18,7 @@ class ScheduleService:
+         self.scheduler = scheduler
+         self.risk_detector = risk_detector
+         self.clock = clock
++        self.work_records = work_records
+ 
+     def regenerate(self, user_id, today=None):
+         if not self.availability_service.has_availability(user_id):
+@@ -31,17 +33,20 @@ class ScheduleService:
+             f"availability={availability}",
+             flush=True,
+         )
++        # AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt
++        used_today = self._minutes_used_today(user_id, today)
+         if self.risk_detector is None:
+             at_risk_ids = set()
+         else:
+             at_risk_ids = {
+                 alert.task.id
+                 for alert in self.risk_detector.at_risk_tasks(
+-                    tasks, availability, today
++                    tasks, availability, today, minutes_used_today=used_today
+                 )
+             }
+         entries = self.scheduler.generate(
+-            tasks, availability, today, at_risk_ids
++            tasks, availability, today, at_risk_ids,
++            minutes_used_today=used_today,
+         )
+         self.schedule_repo.replace_for_user(user_id, entries)
+         print(
+@@ -98,5 +103,12 @@ class ScheduleService:
+ 
+         availability = self.availability_service.get_week(user_id)
+         return missed + self.risk_detector.at_risk_tasks(
+-            tasks, availability, today
++            tasks, availability, today,
++            minutes_used_today=self._minutes_used_today(user_id, today),
+         )
++
++    # AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt
++    def _minutes_used_today(self, user_id, today):
++        if self.work_records is None:
++            return 0
++        return self.work_records.minutes_on_date(user_id, today)
+diff --git a/app/static/css/style.css b/app/static/css/style.css
+index 20e121f..107d91d 100644
+--- a/app/static/css/style.css
++++ b/app/static/css/style.css
+@@ -470,3 +470,48 @@ td:last-child a:focus {
+     grid-template-columns: minmax(0, 1fr);
+   }
+ }
++
++/* AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt */
++.done-when {
++  border: 1px solid var(--color-border);
++  border-radius: 0.45rem;
++  margin: 0 0 1rem;
++  padding: 0.75rem 1rem;
++}
++
++.done-when legend {
++  color: var(--color-subtle-text);
++  font-weight: 600;
++  padding: 0 0.25rem;
++}
++
++.form-card form .done-when label {
++  align-items: center;
++  color: var(--color-text);
++  display: inline-flex;
++  font-weight: 400;
++  gap: 0.4rem;
++  margin-right: 1.25rem;
++}
++
++.form-card form .done-when input[type="radio"] {
++  display: inline;
++  margin: 0;
++  width: auto;
++}
++
++.done-when small {
++  color: var(--color-subtle-text);
++  display: block;
++  margin-top: 0.5rem;
++}
++
++.deadline-alerts ul {
++  margin: 0.5rem 0 0;
++}
++
++.deadline-alerts a {
++  color: var(--color-danger);
++  font-weight: 700;
++  margin-left: 0.35rem;
++}
+diff --git a/app/templates/_alerts.html b/app/templates/_alerts.html
+new file mode 100644
+index 0000000..4e74f9e
+--- /dev/null
++++ b/app/templates/_alerts.html
+@@ -0,0 +1,16 @@
++{# AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt #}
++{% if alerts %}
++  <div class="form-errors deadline-alerts" role="alert">
++    <strong>Needs attention</strong>
++    <ul>
++      {% for alert in alerts %}
++        <li class="deadline-alert deadline-alert-{{ alert.kind }}">
++          {{ alert.message }}
++          {% if alert.kind == "missed" %}
++            <a href="{{ url_for('tasks.edit_task', task_id=alert.task.id) }}">Reschedule</a>
++          {% endif %}
++        </li>
++      {% endfor %}
++    </ul>
++  </div>
++{% endif %}
+diff --git a/app/templates/log_work.html b/app/templates/log_work.html
+index 80431c1..5f18a26 100644
+--- a/app/templates/log_work.html
++++ b/app/templates/log_work.html
+@@ -52,6 +52,22 @@
+                  value="{{ data.get('completion_pct', task.completion_pct) if is_submitted_task else task.completion_pct }}"
+                  required>
+         </p>
++        {# AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt #}
++        {% set done_when = data.get('done_when', 'today') if is_submitted_task else 'today' %}
++        <fieldset class="done-when">
++          <legend>When did you do this work?</legend>
++          <label for="done-today-{{ task.id }}">
++            <input id="done-today-{{ task.id }}" name="done_when" type="radio" value="today"
++                   {% if done_when == 'today' %}checked{% endif %}>
++            Done today
++          </label>
++          <label for="done-earlier-{{ task.id }}">
++            <input id="done-earlier-{{ task.id }}" name="done_when" type="radio" value="earlier"
++                   {% if done_when == 'earlier' %}checked{% endif %}>
++            Done earlier
++          </label>
++          <small>Work done today is taken out of today's available time, and the rest of today is replanned.</small>
++        </fieldset>
+         <button type="submit">Save progress</button>
+       </form>
+     </details>
+diff --git a/app/templates/schedule.html b/app/templates/schedule.html
+index ccb2687..22906f3 100644
+--- a/app/templates/schedule.html
++++ b/app/templates/schedule.html
+@@ -35,16 +35,7 @@
+     </div>
+   {% endif %}
+ 
+-  {% if alerts %}
+-    <div class="form-errors" role="alert">
+-      <strong>Needs attention</strong>
+-      <ul>
+-        {% for alert in alerts %}
+-          <li>{{ alert.message }}</li>
+-        {% endfor %}
+-      </ul>
+-    </div>
+-  {% endif %}
++  {% include "_alerts.html" %}
+ 
+   {% if view == "weekly" %}
+     <div class="weekly-plan">
+diff --git a/app/templates/tasks.html b/app/templates/tasks.html
+index 34f76c6..1aa10b7 100644
+--- a/app/templates/tasks.html
++++ b/app/templates/tasks.html
+@@ -12,6 +12,7 @@
+     <a class="add-task" href="{{ url_for('tasks.create_task') }}">+ Add task</a>
+   </header>
+   {% for message in get_flashed_messages() %}<p class="flash-message" role="status">{{ message }}</p>{% endfor %}
++  {% include "_alerts.html" %}
+ {% if tasks %}
+   <div class="table-card">
+     <table>
+diff --git a/sql/003_work_date.sql b/sql/003_work_date.sql
+new file mode 100644
+index 0000000..d40b1d7
+--- /dev/null
++++ b/sql/003_work_date.sql
+@@ -0,0 +1,12 @@
++-- AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt
++-- Records the local day work was done when the user logs it as "Done today",
++-- so that time is subtracted from today's availability. NULL means the work
++-- was done on an earlier day.
++BEGIN;
++
++ALTER TABLE public.work_records ADD COLUMN work_date date;
++
++CREATE INDEX work_records_work_date ON public.work_records (work_date)
++    WHERE work_date IS NOT NULL;
++
++COMMIT;
+diff --git a/tests/conftest.py b/tests/conftest.py
+index 43234a2..1c99b51 100644
+--- a/tests/conftest.py
++++ b/tests/conftest.py
+@@ -35,6 +35,9 @@ def db_url():
+                 
+                 migration = Path(__file__).resolve().parents[1] / "sql/002_availability.sql"
+                 connection.execute(migration.read_text())
++
++                migration = Path(__file__).resolve().parents[1] / "sql/003_work_date.sql"
++                connection.execute(migration.read_text())
+             yield url
+         finally:
+             admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))
+diff --git a/tests/test_done_today.py b/tests/test_done_today.py
+new file mode 100644
+index 0000000..6b8cb1e
+--- /dev/null
++++ b/tests/test_done_today.py
+@@ -0,0 +1,364 @@
++# AI-generated tests (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt
++# Unit tests for the "Done today" / "Done earlier" choice on Log Work. Work
++# done today is taken out of today's availability before the day is replanned.
++# Based on W-01, W-02 and W-03 in the functional testing document.
++from contextlib import nullcontext
++from datetime import date, datetime, timedelta, timezone
++from types import SimpleNamespace
++from unittest.mock import Mock
++
++import pytest
++
++from app import create_app
++from app.domain.estimation import EstimationEngine
++from app.domain.risk import RiskDetector
++from app.domain.scheduling import ScheduleEntry, Scheduler
++from app.domain.task import Task
++from app.routes import tasks as task_routes
++from app.services.progress_service import ProgressService
++from app.services.schedule_service import ScheduleService
++from tests.fake_auth import FakeAuthClient
++
++
++TODAY = date(2026, 11, 17)
++NOW = datetime(2026, 11, 17, 15, tzinfo=timezone.utc)
++USER_ID = "test-user"
++
++
++def make_task(task_id=1, deadline=TODAY + timedelta(days=1), remaining_work=240,
++              completion_pct=0, starting=None, name=None):
++    starting = starting or remaining_work
++    return Task(
++        id=task_id, user_id=USER_ID, name=name or f"Task {task_id}",
++        type="homework", priority="medium", deadline=deadline,
++        original_estimate=starting, starting_estimate=starting,
++        adjusted_estimate=starting, remaining_work=remaining_work,
++        completion_pct=completion_pct,
++        created_at=NOW - timedelta(days=2), updated_at=NOW - timedelta(days=2),
++    )
++
++
++def minutes_on(entries, day):
++    return sum(entry.minutes for entry in entries if entry.date == day)
++
++
++# --- Scheduler ---------------------------------------------------------------
++
++def test_scheduler_takes_work_done_today_out_of_todays_capacity():
++    # Ryan's example: 120 minutes a day, 180 minutes left, due tomorrow.
++    task = make_task(remaining_work=180)
++
++    earlier = Scheduler().generate([task], [120] * 7, TODAY, set())
++    today = Scheduler().generate(
++        [task], [120] * 7, TODAY, set(), minutes_used_today=60
++    )
++
++    assert minutes_on(earlier, TODAY) == 120
++    assert today == [
++        ScheduleEntry(TODAY, 1, 60),
++        ScheduleEntry(TODAY + timedelta(days=1), 1, 120),
++    ]
++
++
++def test_scheduler_default_is_unchanged():
++    task = make_task(remaining_work=180)
++
++    assert Scheduler().generate([task], [120] * 7, TODAY, set()) == \
++        Scheduler().generate([task], [120] * 7, TODAY, set(), minutes_used_today=0)
++
++
++def test_scheduler_schedules_nothing_today_when_all_time_was_used():
++    task = make_task(remaining_work=100, deadline=TODAY + timedelta(days=2))
++
++    entries = Scheduler().generate(
++        [task], [120] * 7, TODAY, set(), minutes_used_today=500
++    )
++
++    assert minutes_on(entries, TODAY) == 0
++    assert sum(entry.minutes for entry in entries) == 100
++
++
++def test_scheduler_only_reduces_today_not_the_same_weekday_next_week():
++    task = make_task(remaining_work=200, deadline=TODAY + timedelta(days=7))
++    availability = [0] * 7
++    availability[TODAY.weekday()] = 120
++
++    entries = Scheduler().generate(
++        [task], availability, TODAY, set(), minutes_used_today=120
++    )
++
++    assert entries == [ScheduleEntry(TODAY + timedelta(days=7), 1, 120)]
++
++
++def test_scheduler_today_reduction_with_several_tasks_keeps_daily_limit():
++    tasks = [
++        make_task(1, TODAY + timedelta(days=1), 150),
++        make_task(2, TODAY + timedelta(days=3), 150),
++    ]
++
++    entries = Scheduler().generate(
++        tasks, [120] * 7, TODAY, set(), minutes_used_today=90
++    )
++
++    assert minutes_on(entries, TODAY) <= 30
++    for offset in range(1, 4):
++        assert minutes_on(entries, TODAY + timedelta(days=offset)) <= 120
++
++
++# --- ScheduleService ---------------------------------------------------------
++
++@pytest.fixture
++def schedule_parts():
++    tasks = [make_task(remaining_work=180)]
++    task_repo = Mock()
++    task_repo.list_incomplete.return_value = tasks
++    availability_service = Mock()
++    availability_service.has_availability.return_value = True
++    availability_service.get_week.return_value = [120] * 7
++    schedule_repo = Mock()
++    work_records = Mock()
++    work_records.minutes_on_date.return_value = 60
++    return SimpleNamespace(
++        tasks=tasks, task_repo=task_repo, availability=availability_service,
++        schedule_repo=schedule_repo, work_records=work_records,
++    )
++
++
++def build_service(parts, scheduler=None, detector=None, work_records="default"):
++    return ScheduleService(
++        parts.task_repo, parts.availability, parts.schedule_repo,
++        scheduler or Scheduler(), risk_detector=detector, clock=lambda: TODAY,
++        work_records=parts.work_records if work_records == "default" else work_records,
++    )
++
++
++def test_regenerate_reads_todays_logged_minutes_and_passes_them_on(schedule_parts):
++    scheduler = Mock(wraps=Scheduler())
++    detector = Mock(wraps=RiskDetector())
++    service = build_service(schedule_parts, scheduler, detector)
++
++    service.regenerate(USER_ID)
++
++    schedule_parts.work_records.minutes_on_date.assert_called_once_with(USER_ID, TODAY)
++    assert scheduler.generate.call_args.kwargs == {"minutes_used_today": 60}
++    assert detector.at_risk_tasks.call_args.kwargs == {"minutes_used_today": 60}
++    saved = schedule_parts.schedule_repo.replace_for_user.call_args.args[1]
++    assert minutes_on(saved, TODAY) == 60
++
++
++def test_regenerate_without_work_records_uses_full_day(schedule_parts):
++    service = build_service(schedule_parts, work_records=None)
++
++    service.regenerate(USER_ID)
++
++    saved = schedule_parts.schedule_repo.replace_for_user.call_args.args[1]
++    assert minutes_on(saved, TODAY) == 120
++
++
++def test_regenerate_marks_task_at_risk_after_work_done_today(schedule_parts):
++    # 180 left, due tomorrow. Without today's work: 240 available, 60 spare.
++    # After 60 minutes logged today: 180 available, 0 spare.
++    service = build_service(schedule_parts, detector=RiskDetector())
++
++    alerts = service.get_alerts(USER_ID)
++
++    assert [alert.buffer for alert in alerts] == [0]
++    schedule_parts.work_records.minutes_on_date.assert_called_once_with(USER_ID, TODAY)
++
++
++def test_get_alerts_includes_missed_and_at_risk_with_real_detector(schedule_parts):
++    overdue = make_task(2, TODAY - timedelta(days=1), 60, name="Late")
++    schedule_parts.task_repo.list_incomplete.return_value = [
++        schedule_parts.tasks[0], overdue,
++    ]
++    service = build_service(schedule_parts, detector=RiskDetector())
++
++    alerts = service.get_alerts(USER_ID)
++
++    assert [(alert.kind, alert.task.id) for alert in alerts] == [
++        ("missed", 2), ("at_risk", 1),
++    ]
++
++
++def test_get_alerts_without_availability_skips_work_records(schedule_parts):
++    schedule_parts.availability.has_availability.return_value = False
++    service = build_service(schedule_parts, detector=RiskDetector())
++
++    assert service.get_alerts(USER_ID) == []
++    schedule_parts.work_records.minutes_on_date.assert_not_called()
++
++
++# --- ProgressService ----------------------------------------------------------
++
++@pytest.fixture
++def progress_parts():
++    task = make_task(remaining_work=240)
++    tasks = Mock()
++    tasks.get.return_value = task
++    work_records = Mock()
++    work_records.sum_minutes.return_value = 60
++    schedules = Mock()
++    service = ProgressService(
++        tasks, work_records, EstimationEngine(), schedules,
++        lambda: nullcontext(), clock=lambda: NOW,
++    )
++    return SimpleNamespace(service=service, task=task, tasks=tasks,
++                           work_records=work_records, schedules=schedules)
++
++
++def saved_record(parts):
++    return parts.work_records.insert.call_args.args[1]
++
++
++def test_done_today_saves_todays_date(progress_parts):
++    progress_parts.service.record_work(USER_ID, 1, 60, 25, done_today=True)
++
++    record = saved_record(progress_parts)
++    assert (record.minutes, record.completion_pct, record.work_date) == (60, 25, NOW.date())
++    progress_parts.schedules.regenerate.assert_called_once_with(USER_ID)
++
++
++def test_done_earlier_saves_no_work_date(progress_parts):
++    progress_parts.service.record_work(USER_ID, 1, 60, 25, done_today=False)
++
++    assert saved_record(progress_parts).work_date is None
++    progress_parts.schedules.regenerate.assert_called_once_with(USER_ID)
++
++
++def test_done_today_is_the_default(progress_parts):
++    progress_parts.service.record_work(USER_ID, 1, 60, 25)
++
++    assert saved_record(progress_parts).work_date == NOW.date()
++
++
++def test_done_today_and_earlier_update_the_task_the_same_way(progress_parts):
++    # Choosing today or earlier changes the schedule, not the estimates.
++    first = progress_parts.service.record_work(USER_ID, 1, 60, 25, done_today=True)
++    values = (first.adjusted_estimate, first.remaining_work, first.completion_pct)
++    progress_parts.tasks.get.return_value = make_task(remaining_work=240)
++
++    second = progress_parts.service.record_work(USER_ID, 1, 60, 25, done_today=False)
++
++    assert (second.adjusted_estimate, second.remaining_work,
++            second.completion_pct) == values == (240, 180, 25)
++
++
++@pytest.mark.parametrize("value", ["today", "earlier", None, 1, 0])
++def test_done_today_must_be_true_or_false(progress_parts, value):
++    with pytest.raises(ValueError) as error:
++        progress_parts.service.record_work(USER_ID, 1, 60, 25, done_today=value)
++
++    assert "done_today" in error.value.args[0]
++    progress_parts.work_records.insert.assert_not_called()
++    progress_parts.schedules.regenerate.assert_not_called()
++
++
++def test_completing_a_task_today_also_saves_todays_date(progress_parts):
++    # W-03: finishing a task still records when the work was done.
++    progress_parts.work_records.sum_minutes.return_value = 240
++
++    task = progress_parts.service.record_work(USER_ID, 1, 240, 100, done_today=True)
++
++    assert task.is_complete()
++    assert saved_record(progress_parts).work_date == NOW.date()
++
++
++# --- Log Work page -------------------------------------------------------------
++
++def make_client(monkeypatch, service):
++    monkeypatch.setattr(task_routes, "_progress_service", lambda: service)
++    app = create_app({
++        "TESTING": True, "SECRET_KEY": "test", "SUPABASE_CLIENT": FakeAuthClient(),
++    })
++    client = app.test_client()
++    with client.session_transaction() as session:
++        session["user_id"] = USER_ID
++    return client
++
++
++def page_service():
++    task = SimpleNamespace(id=1, name="Draft", completion_pct=25,
++                           remaining_work=90, deadline=date(2026, 12, 1))
++    tasks = Mock()
++    tasks.list_incomplete.return_value = [task]
++    return SimpleNamespace(tasks=tasks, record_work=Mock())
++
++
++def csrf_token(client):
++    client.get("/tasks/log-work")
++    with client.session_transaction() as session:
++        return session["csrf_token"]
++
++
++def post_work(client, **fields):
++    data = {"csrf_token": csrf_token(client), "minutes": "30", "completion_pct": "50"}
++    data.update(fields)
++    return client.post("/tasks/1/log-work", data=data)
++
++
++def test_log_work_form_shows_both_choices_with_today_selected(monkeypatch):
++    client = make_client(monkeypatch, page_service())
++
++    html = client.get("/tasks/log-work").data.decode()
++
++    assert "When did you do this work?" in html
++    assert 'type="radio" value="today"' in html
++    assert 'type="radio" value="earlier"' in html
++    assert "Done today" in html and "Done earlier" in html
++    today_input = html[html.index('id="done-today-1"'):html.index("Done today")]
++    earlier_input = html[html.index('id="done-earlier-1"'):html.index("Done earlier")]
++    assert "checked" in today_input
++    assert "checked" not in earlier_input
++
++
++@pytest.mark.parametrize("choice, done_today", [("today", True), ("earlier", False)])
++def test_log_work_passes_the_choice_to_the_service(monkeypatch, choice, done_today):
++    service = page_service()
++    client = make_client(monkeypatch, service)
++
++    response = post_work(client, done_when=choice)
++
++    assert response.status_code == 302
++    service.record_work.assert_called_once_with(
++        USER_ID, 1, 30, 50, done_today=done_today
++    )
++
++
++@pytest.mark.parametrize("fields", [{}, {"done_when": ""}, {"done_when": "yesterday"},
++                                    {"done_when": "TODAY"}])
++def test_log_work_rejects_missing_or_unknown_choice(monkeypatch, fields):
++    service = page_service()
++    client = make_client(monkeypatch, service)
++
++    response = post_work(client, **fields)
++
++    assert response.status_code == 400
++    assert b"Choose whether the work was done today or earlier." in response.data
++    service.record_work.assert_not_called()
++
++
++def test_log_work_error_keeps_done_earlier_selected(monkeypatch):
++    service = page_service()
++    service.record_work.side_effect = ValueError({
++        "completion_pct": "Completion cannot go backwards.",
++    })
++    client = make_client(monkeypatch, service)
++
++    html = post_work(client, done_when="earlier", completion_pct="10").data.decode()
++
++    earlier_input = html[html.index('id="done-earlier-1"'):html.index("Done earlier")]
++    today_input = html[html.index('id="done-today-1"'):html.index("Done today")]
++    assert "checked" in earlier_input
++    assert "checked" not in today_input
++
++
++def test_log_work_reports_choice_and_number_errors_together(monkeypatch):
++    service = page_service()
++    client = make_client(monkeypatch, service)
++
++    response = post_work(client, minutes="1.5", done_when="later")
++
++    assert response.status_code == 400
++    assert b"Enter a whole number of minutes" in response.data
++    assert b"Choose whether the work was done today or earlier." in response.data
++    service.record_work.assert_not_called()
+diff --git a/tests/test_functional_alerts_and_work.py b/tests/test_functional_alerts_and_work.py
+new file mode 100644
+index 0000000..3958b5f
+--- /dev/null
++++ b/tests/test_functional_alerts_and_work.py
+@@ -0,0 +1,376 @@
++# AI-generated tests (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt
++# End-to-end tests that follow the functional test cases through the web
++# pages with a real PostgreSQL database (skipped unless TEST_DATABASE_URL is
++# set, like the other database tests). Covers deadline alerts (TC-3.02,
++# TC-5.01, TC-5.03, TC-5.05) and work logged as done today or earlier
++# (W-01, W-02, W-03).
++from datetime import datetime, timedelta
++from zoneinfo import ZoneInfo
++
++import pytest
++
++from app import create_app
++from app.domain.task import Task
++from app.domain.work_record import WorkRecord
++from app.repositories import TaskRepository, WorkRecordRepository
++from tests.fake_auth import FakeAuthClient
++
++
++TIMEZONE = "America/New_York"
++
++
++def local_today():
++    return datetime.now(ZoneInfo(TIMEZONE)).date()
++
++
++@pytest.fixture
++def today():
++    return local_today()
++
++
++@pytest.fixture
++def client(db_connection, db_url, user_id):
++    app = create_app({
++        "TESTING": True, "SECRET_KEY": "test", "SUPABASE_CLIENT": FakeAuthClient(),
++        "DATABASE_URL": db_url, "APP_TIMEZONE": TIMEZONE,
++    })
++    client = app.test_client()
++    with client.session_transaction() as session:
++        session["user_id"] = user_id
++    return client
++
++
++def token(client):
++    client.get("/tasks/new")
++    with client.session_transaction() as session:
++        return session["csrf_token"]
++
++
++def set_availability(client, week):
++    data = {f"minutes_{day}": str(minutes) for day, minutes in enumerate(week)}
++    data["csrf_token"] = token(client)
++    assert client.post("/availability", data=data).status_code == 302
++
++
++def add_task(client, name, deadline, estimate, priority="medium"):
++    response = client.post("/tasks/new", data={
++        "csrf_token": token(client), "name": name, "type": "homework",
++        "priority": priority, "deadline": deadline.isoformat(),
++        "original_estimate": str(estimate),
++    })
++    assert response.status_code == 302, response.data
++
++
++def edit_task(client, task, **changes):
++    data = {
++        "csrf_token": token(client), "name": task.name, "type": task.type,
++        "priority": task.priority, "deadline": task.deadline.isoformat(),
++        "original_estimate": str(task.original_estimate),
++    }
++    data.update({key: str(value) for key, value in changes.items()})
++    return client.post(f"/tasks/{task.id}/edit", data=data)
++
++
++def log_work(client, task_id, minutes, pct, done_when="today"):
++    data = {"csrf_token": token(client), "minutes": str(minutes),
++            "completion_pct": str(pct)}
++    if done_when is not None:
++        data["done_when"] = done_when
++    return client.post(f"/tasks/{task_id}/log-work", data=data)
++
++
++def task_named(db_connection, user_id, name):
++    return next(task for task in TaskRepository(db_connection).list_by_user(user_id)
++                if task.name == name)
++
++
++def schedule(db_connection, user_id):
++    return db_connection.execute(
++        """SELECT s.date, t.name, s.minutes FROM public.schedule_entries s
++           JOIN public.tasks t ON t.id = s.task_id
++           WHERE s.user_id = %s ORDER BY s.date, s.id""",
++        (user_id,),
++    ).fetchall()
++
++
++def total_for(entries, name):
++    return sum(row["minutes"] for row in entries if row["name"] == name)
++
++
++def per_day(entries):
++    totals = {}
++    for row in entries:
++        totals[row["date"]] = totals.get(row["date"], 0) + row["minutes"]
++    return totals
++
++
++def page(client, path):
++    response = client.get(path)
++    assert response.status_code == 200
++    return response.data.decode()
++
++
++# --- Deadline alerts ------------------------------------------------------------
++
++def test_tc_3_02_task_due_today_shows_risk_alert(client, today):
++    set_availability(client, [120] * 7)
++    add_task(client, "A" * 100, today, 1, priority="high")
++
++    html = page(client, "/tasks")
++
++    assert "Needs attention" in html
++    assert f"{'A' * 100} is at risk" in html
++
++
++def test_tc_5_01_a_and_b_at_risk_and_schedule_fits(client, db_connection, user_id, today):
++    set_availability(client, [120] * 7)
++    add_task(client, "Assignment A", today + timedelta(days=5), 240)
++    add_task(client, "Assignment B", today + timedelta(days=5), 240)
++    add_task(client, "Assignment C", today + timedelta(days=10), 120)
++
++    for path in ("/tasks", "/"):
++        html = page(client, path)
++        assert "Assignment A is at risk" in html
++        assert "Assignment B is at risk" in html
++        assert "Assignment C is at risk" not in html
++        assert "leaving only 4h 00m to spare" in html
++
++    entries = schedule(db_connection, user_id)
++    assert total_for(entries, "Assignment A") == 240
++    assert total_for(entries, "Assignment B") == 240
++    assert total_for(entries, "Assignment C") == 120
++    deadlines = {"Assignment A": 5, "Assignment B": 5, "Assignment C": 10}
++    for row in entries:
++        assert row["date"] <= today + timedelta(days=deadlines[row["name"]])
++    assert max(per_day(entries).values()) <= 120
++
++
++def test_tc_5_03_risk_flag_follows_the_300_minute_boundary(
++        client, db_connection, user_id, today):
++    tomorrow = today + timedelta(days=1)
++    week = [0] * 7
++    week[tomorrow.weekday()] = 800
++    set_availability(client, week)
++
++    add_task(client, "Edge task", tomorrow, 500)
++    assert "Edge task is at risk" in page(client, "/tasks")
++
++    edge = task_named(db_connection, user_id, "Edge task")
++    assert edit_task(client, edge, original_estimate=499).status_code == 302
++    assert "Edge task is at risk" not in page(client, "/tasks")
++
++    edge = task_named(db_connection, user_id, "Edge task")
++    assert edit_task(client, edge, original_estimate=501).status_code == 302
++    html = page(client, "/tasks")
++    assert "Edge task is at risk" in html
++    assert "leaving only 4h 59m to spare" in html
++
++
++def test_tc_5_05_missed_deadline_alert_and_reschedule(
++        client, db_connection, user_id, today):
++    set_availability(client, [120] * 7)
++    yesterday = today - timedelta(days=1)
++    now = datetime.now(ZoneInfo(TIMEZONE))
++    task = Task(
++        user_id=user_id, name="Task 1", type="homework", priority="medium",
++        deadline=yesterday, original_estimate=180, starting_estimate=180,
++        adjusted_estimate=180, remaining_work=180,
++        created_at=now - timedelta(days=2), updated_at=now - timedelta(days=2),
++    )
++    task.id = TaskRepository(db_connection).insert(user_id, task)
++
++    # Step 1: the task is overdue, with a notice and a way to reschedule.
++    html = page(client, "/tasks")
++    assert "<td>Overdue</td>" in html
++    assert "Task 1 was due" in html and "is not finished" in html
++    assert f'href="/tasks/{task.id}/edit">Reschedule</a>' in html
++    assert "Task 1 was due" in page(client, "/")
++
++    # Step 2: reschedule to tomorrow.
++    tomorrow = today + timedelta(days=1)
++    assert edit_task(client, task, deadline=tomorrow.isoformat()).status_code == 302
++    html = page(client, "/tasks")
++    assert "<td>Overdue</td>" not in html
++    assert "Task 1 was due" not in html
++
++    # Step 3: 180 minutes through the new deadline, at most 120 a day.
++    entries = schedule(db_connection, user_id)
++    assert total_for(entries, "Task 1") == 180
++    assert all(row["date"] in (today, tomorrow) for row in entries)
++    assert max(per_day(entries).values()) <= 120
++
++
++def test_no_alerts_when_there_is_enough_time(client, today):
++    set_availability(client, [120] * 7)
++    add_task(client, "Essay draft", today + timedelta(days=14), 90)  # TC-3.01
++
++    assert "Needs attention" not in page(client, "/tasks")
++    assert "Needs attention" not in page(client, "/")
++
++
++def test_tc_3_13_no_risk_alert_before_availability_is_saved(client, today):
++    # TC-3.13: before availability is saved, no at-risk alert can be worked out.
++    add_task(client, "First task", today, 60)
++    assert "is at risk" not in page(client, "/tasks")
++
++
++# --- Work logged as done today or earlier --------------------------------------
++
++def test_ryans_example_done_today_uses_todays_time(client, db_connection, user_id, today):
++    set_availability(client, [120] * 7)
++    tomorrow = today + timedelta(days=1)
++    add_task(client, "Report", tomorrow, 240)
++    entries = schedule(db_connection, user_id)
++    assert per_day(entries) == {today: 120, tomorrow: 120}
++
++    report = task_named(db_connection, user_id, "Report")
++    assert log_work(client, report.id, 60, 25, "today").status_code == 302
++
++    # 180 minutes are left. Only 60 of today's 120 minutes are still free.
++    entries = schedule(db_connection, user_id)
++    assert per_day(entries) == {today: 60, tomorrow: 120}
++    records = WorkRecordRepository(db_connection).list_for_task(user_id, report.id)
++    assert [record.work_date for record in records] == [today]
++
++
++def test_done_earlier_leaves_todays_time_free(client, db_connection, user_id, today):
++    set_availability(client, [120] * 7)
++    tomorrow = today + timedelta(days=1)
++    add_task(client, "Report", tomorrow, 240)
++    report = task_named(db_connection, user_id, "Report")
++
++    assert log_work(client, report.id, 60, 25, "earlier").status_code == 302
++
++    entries = schedule(db_connection, user_id)
++    assert per_day(entries) == {today: 120, tomorrow: 60}
++    records = WorkRecordRepository(db_connection).list_for_task(user_id, report.id)
++    assert [record.work_date for record in records] == [None]
++
++
++def test_work_done_today_on_one_task_frees_less_time_for_others(
++        client, db_connection, user_id, today):
++    set_availability(client, [120] * 7)
++    tomorrow = today + timedelta(days=1)
++    add_task(client, "Reading", tomorrow, 120)
++    add_task(client, "Essay", tomorrow, 120)
++    reading = task_named(db_connection, user_id, "Reading")
++
++    assert log_work(client, reading.id, 100, 100, "today").status_code == 302
++
++    # Reading is done. Essay can only use the 20 minutes left today.
++    entries = schedule(db_connection, user_id)
++    assert total_for(entries, "Reading") == 0
++    assert [(row["date"], row["minutes"]) for row in entries] == [
++        (today, 20), (tomorrow, 100),
++    ]
++
++
++def test_logging_today_moves_task_into_risk(client, db_connection, user_id, today):
++    set_availability(client, [250] * 7)
++    tomorrow = today + timedelta(days=1)
++    add_task(client, "Project", tomorrow, 199)
++    # 500 available - 199 due = 301 spare: not at risk.
++    assert "Project is at risk" not in page(client, "/tasks")
++
++    project = task_named(db_connection, user_id, "Project")
++    # Done earlier: 198 minutes left, 500 still available, 302 spare.
++    assert log_work(client, project.id, 20, 1, "earlier").status_code == 302
++    assert "Project is at risk" not in page(client, "/tasks")
++
++    # Done today: 196 minutes left, but only 480 available, so 284 spare.
++    assert log_work(client, project.id, 20, 2, "today").status_code == 302
++    html = page(client, "/tasks")
++    assert "Project is at risk" in html
++    assert "leaving only 4h 44m to spare" in html
++
++
++def test_w_01_missing_or_unknown_choice_saves_nothing(
++        client, db_connection, user_id, today):
++    set_availability(client, [120] * 7)
++    add_task(client, "Outline", today + timedelta(days=7), 100)
++    outline = task_named(db_connection, user_id, "Outline")
++    assert log_work(client, outline.id, 20, 40, "today").status_code == 302
++    before = TaskRepository(db_connection).get(user_id, outline.id)
++
++    for choice in (None, "", "tomorrow"):
++        response = log_work(client, outline.id, 10, 50, choice)
++        assert response.status_code == 400
++        assert b"Choose whether the work was done today or earlier." in response.data
++
++    assert TaskRepository(db_connection).get(user_id, outline.id) == before
++    assert len(WorkRecordRepository(db_connection).list_for_task(user_id, outline.id)) == 1
++
++
++def test_w_02_plan_totals_with_work_done_today(client, db_connection, user_id, today):
++    set_availability(client, [120] * 7)
++    add_task(client, "Draft", today + timedelta(days=7), 120)
++    assert total_for(schedule(db_connection, user_id), "Draft") == 120
++    draft = task_named(db_connection, user_id, "Draft")
++
++    # Step 1: 30 minutes at 25%.
++    assert log_work(client, draft.id, 30, 25, "today").status_code == 302
++    saved = TaskRepository(db_connection).get(user_id, draft.id)
++    assert (saved.adjusted_estimate, saved.remaining_work) == (120, 90)
++
++    # Step 2: 60 more minutes at 50%.
++    assert log_work(client, draft.id, 60, 50, "today").status_code == 302
++    saved = TaskRepository(db_connection).get(user_id, draft.id)
++    assert (saved.adjusted_estimate, saved.remaining_work) == (150, 75)
++    records = WorkRecordRepository(db_connection).list_for_task(user_id, draft.id)
++    assert [(r.minutes, r.completion_pct, r.work_date) for r in records] == [
++        (30, 25, today), (60, 50, today),
++    ]
++
++    # Step 3: the plan assigns the 75 remaining minutes. 90 minutes of
++    # today's 120 have been used, so at most 30 are planned for today.
++    entries = schedule(db_connection, user_id)
++    assert total_for(entries, "Draft") == 75
++    assert per_day(entries).get(today, 0) <= 30
++
++
++def test_w_03_completing_today_removes_scheduled_work(client, db_connection, user_id, today):
++    set_availability(client, [60] * 7)
++    add_task(client, "Draft", today + timedelta(days=7), 120)
++    draft = task_named(db_connection, user_id, "Draft")
++    assert log_work(client, draft.id, 30, 25, "today").status_code == 302
++    assert total_for(schedule(db_connection, user_id), "Draft") == 90
++
++    assert log_work(client, draft.id, 90, 100, "today").status_code == 302
++
++    saved = TaskRepository(db_connection).get(user_id, draft.id)
++    assert (saved.completion_pct, saved.remaining_work) == (100, 0)
++    assert saved.completed_at is not None
++    assert total_for(schedule(db_connection, user_id), "Draft") == 0
++
++
++# --- WorkRecordRepository ----------------------------------------------------------
++
++def test_minutes_on_date_counts_only_that_users_work_on_that_day(
++        db_connection, user_id, other_user_id, today):
++    tasks = TaskRepository(db_connection)
++    records = WorkRecordRepository(db_connection)
++    now = datetime.now(ZoneInfo(TIMEZONE))
++
++    def new_task(owner):
++        task = Task(
++            user_id=owner, name="Essay", type="homework", priority="medium",
++            deadline=today, original_estimate=600, starting_estimate=600,
++            adjusted_estimate=600, remaining_work=600, created_at=now, updated_at=now,
++        )
++        return tasks.insert(owner, task)
++
++    mine, mine_too, theirs = new_task(user_id), new_task(user_id), new_task(other_user_id)
++    records.insert(user_id, WorkRecord(mine, 30, 10, now, work_date=today))
++    records.insert(user_id, WorkRecord(mine_too, 45, 10, now, work_date=today))
++    records.insert(user_id, WorkRecord(mine, 50, 20, now, work_date=None))
++    records.insert(user_id, WorkRecord(
++        mine, 70, 30, now, work_date=today - timedelta(days=1)))
++    records.insert(other_user_id, WorkRecord(theirs, 500, 10, now, work_date=today))
++
++    assert records.minutes_on_date(user_id, today) == 75
++    assert records.minutes_on_date(user_id, today - timedelta(days=1)) == 70
++    assert records.minutes_on_date(user_id, today + timedelta(days=1)) == 0
++    assert records.minutes_on_date(other_user_id, today) == 500
++    assert [record.work_date for record in records.list_for_task(user_id, mine)] == [
++        today, None, today - timedelta(days=1),
++    ]
+diff --git a/tests/test_log_work.py b/tests/test_log_work.py
+index ed0df06..6e886c2 100644
+--- a/tests/test_log_work.py
++++ b/tests/test_log_work.py
+@@ -70,12 +70,14 @@ def test_log_work_records_minutes_and_progress(monkeypatch):
+             "csrf_token": csrf_token(client),
+             "minutes": "45",
+             "completion_pct": "50",
++            "done_when": "today",
+         },
+     )
+ 
+     assert response.status_code == 302
+     assert response.headers["Location"] == "/tasks/log-work"
+-    service.record_work.assert_called_once_with(USER_ID, 1, 45, 50)
++    # Updated by AI (Claude Opus 5.5), Prompts/prompt1.txt: done_today added.
++    service.record_work.assert_called_once_with(USER_ID, 1, 45, 50, done_today=True)
+ 
+ 
+ def test_log_work_validation_preserves_input(monkeypatch):
+@@ -91,6 +93,7 @@ def test_log_work_validation_preserves_input(monkeypatch):
+             "csrf_token": csrf_token(client),
+             "minutes": "45",
+             "completion_pct": "10",
++            "done_when": "today",
+         },
+     )
+ 
+diff --git a/tests/test_risk.py b/tests/test_risk.py
+new file mode 100644
+index 0000000..4de0cd7
+--- /dev/null
++++ b/tests/test_risk.py
+@@ -0,0 +1,296 @@
++# AI-generated tests (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt
++# Unit tests for RiskDetector, based on the functional test cases in
++# "Adaptive Deadline Planner Functional Testing" (TC-3.02, TC-5.01, TC-5.03,
++# TC-5.05) and on the "done today" work-logging change.
++from datetime import date, datetime, timedelta
++
++import pytest
++
++from app.domain.risk import (
++    AT_RISK,
++    MISSED,
++    RISK_BUFFER_MINUTES,
++    DeadlineAlert,
++    RiskDetector,
++    format_minutes,
++)
++from app.domain.task import Task
++
++
++TODAY = date(2026, 11, 17)  # a Tuesday
++
++
++def make_task(task_id, deadline, remaining_work, name=None, completion_pct=0):
++    return Task(
++        id=task_id,
++        user_id="user",
++        name=name or f"Task {task_id}",
++        type="homework",
++        priority="medium",
++        deadline=deadline,
++        original_estimate=max(remaining_work, 1),
++        starting_estimate=max(remaining_work, 1),
++        adjusted_estimate=max(remaining_work, 1),
++        remaining_work=remaining_work,
++        completion_pct=completion_pct,
++        created_at=datetime(2026, 11, 1),
++        updated_at=datetime(2026, 11, 1),
++    )
++
++
++def days(n):
++    return TODAY + timedelta(days=n)
++
++
++def only_on(day, minutes):
++    """Weekly availability with minutes on one weekday and 0 on the rest."""
++    week = [0] * 7
++    week[day.weekday()] = minutes
++    return week
++
++
++def at_risk_ids(alerts):
++    return [alert.task.id for alert in alerts]
++
++
++# --- TC-5.03: mark a deadline at risk at the 300-minute boundary -------------
++
++@pytest.mark.parametrize("estimate, buffer, expected_at_risk", [
++    (500, 300, True),   # step 1: 800 - 500 = 300 -> at risk
++    (499, 301, False),  # step 2: 800 - 499 = 301 -> no longer at risk
++    (501, 299, True),   # step 3: 800 - 501 = 299 -> at risk again
++])
++def test_tc_5_03_buffer_boundary(estimate, buffer, expected_at_risk):
++    edge = make_task(1, days(1), estimate, name="Edge task")
++    availability = only_on(days(1), 800)
++
++    alerts = RiskDetector().at_risk_tasks([edge], availability, TODAY)
++
++    assert (at_risk_ids(alerts) == [1]) is expected_at_risk
++    if expected_at_risk:
++        assert alerts[0].kind == AT_RISK
++        assert alerts[0].buffer == buffer
++
++
++def test_threshold_is_300_minutes():
++    assert RISK_BUFFER_MINUTES == 300
++
++
++# --- TC-5.01: tasks due together share the available time --------------------
++
++def test_tc_5_01_a_and_b_at_risk_c_is_not():
++    tasks = [
++        make_task(1, days(5), 240, name="Assignment A"),
++        make_task(2, days(5), 240, name="Assignment B"),
++        make_task(3, days(10), 120, name="Assignment C"),
++    ]
++
++    alerts = RiskDetector().at_risk_tasks(tasks, [120] * 7, TODAY)
++
++    # 6 days x 120 = 720 available through day 5, minus 480 due = 240 buffer.
++    assert at_risk_ids(alerts) == [1, 2]
++    assert all(alert.buffer == 240 for alert in alerts)
++    # Through day 10: 11 x 120 = 1320 available, 600 due, buffer 720.
++
++
++def test_tc_5_01_alert_message_explains_the_numbers():
++    tasks = [
++        make_task(1, days(5), 240, name="Assignment A"),
++        make_task(2, days(5), 240, name="Assignment B"),
++    ]
++
++    alert = RiskDetector().at_risk_tasks(tasks, [120] * 7, TODAY)[0]
++
++    assert alert.message == (
++        "Assignment A is at risk: 8h 00m of work is due by Nov 22 and "
++        "12h 00m is available, leaving only 4h 00m to spare."
++    )
++
++
++def test_earlier_deadlines_use_up_time_for_later_ones():
++    # Alone, the later task has 5 x 120 - 200 = 400 spare minutes. The
++    # earlier task uses 240 of that time, leaving 160, so it is at risk.
++    tasks = [
++        make_task(1, days(1), 240),
++        make_task(2, days(4), 200),
++    ]
++
++    alerts = RiskDetector().at_risk_tasks(tasks, [120] * 7, TODAY)
++
++    assert at_risk_ids(alerts) == [1, 2]
++    assert [alert.buffer for alert in alerts] == [0, 160]
++
++
++def test_later_deadline_with_enough_time_is_not_flagged():
++    tasks = [
++        make_task(1, days(1), 240),
++        make_task(2, days(30), 60),
++    ]
++
++    alerts = RiskDetector().at_risk_tasks(tasks, [120] * 7, TODAY)
++
++    assert at_risk_ids(alerts) == [1]
++
++
++def test_short_of_time_message_uses_shortfall():
++    task = make_task(1, TODAY, 200, name="Lab")
++
++    alert = RiskDetector().at_risk_tasks([task], [120] * 7, TODAY)[0]
++
++    assert alert.buffer == -80
++    assert "you are short by 1h 20m" in alert.message
++
++
++# --- TC-3.02: a task due today with a 1-minute estimate is at risk ------------
++
++def test_tc_3_02_task_due_today_is_at_risk():
++    task = make_task(1, TODAY, 1, name="A" * 100)
++
++    alerts = RiskDetector().at_risk_tasks([task], [120] * 7, TODAY)
++
++    assert at_risk_ids(alerts) == [1]
++    assert alerts[0].buffer == 119
++
++
++def test_plenty_of_time_gives_no_alerts():
++    task = make_task(1, days(14), 90, name="Essay draft")  # TC-3.01
++
++    assert RiskDetector().at_risk_tasks([task], [120] * 7, TODAY) == []
++
++
++def test_zero_availability_marks_every_task_at_risk():
++    tasks = [make_task(1, days(3), 30), make_task(2, days(9), 30)]
++
++    alerts = RiskDetector().at_risk_tasks(tasks, [0] * 7, TODAY)
++
++    assert at_risk_ids(alerts) == [1, 2]
++
++
++def test_at_risk_ignores_completed_and_overdue_tasks():
++    tasks = [
++        make_task(1, days(1), 0, completion_pct=100),
++        make_task(2, days(-1), 500),
++        make_task(3, days(10), 60),
++    ]
++
++    assert RiskDetector().at_risk_tasks(tasks, [120] * 7, TODAY) == []
++
++
++def test_at_risk_with_no_tasks():
++    assert RiskDetector().at_risk_tasks([], [120] * 7, TODAY) == []
++
++
++def test_alerts_are_ordered_by_deadline_then_id():
++    tasks = [
++        make_task(9, days(2), 200),
++        make_task(4, days(1), 200),
++        make_task(2, days(2), 200),
++    ]
++
++    alerts = RiskDetector().at_risk_tasks(tasks, [60] * 7, TODAY)
++
++    assert at_risk_ids(alerts) == [4, 2, 9]
++
++
++def test_custom_buffer_threshold():
++    task = make_task(1, days(1), 100)
++
++    assert RiskDetector(buffer_minutes=0).at_risk_tasks(
++        [task], [120] * 7, TODAY
++    ) == []
++    assert at_risk_ids(RiskDetector(buffer_minutes=140).at_risk_tasks(
++        [task], [120] * 7, TODAY
++    )) == [1]
++
++
++# --- Work logged as "done today" uses up today's time -------------------------
++
++def test_minutes_used_today_reduce_the_buffer():
++    # TC-5.03 step 2 numbers with today's weekday holding the 800 minutes:
++    # 301 spare minutes, then 1 minute logged today makes it 300.
++    edge = make_task(1, TODAY, 499)
++    availability = only_on(TODAY, 800)
++    detector = RiskDetector()
++
++    assert detector.at_risk_tasks([edge], availability, TODAY) == []
++    alerts = detector.at_risk_tasks(
++        [edge], availability, TODAY, minutes_used_today=1
++    )
++    assert at_risk_ids(alerts) == [1]
++    assert alerts[0].buffer == 300
++
++
++def test_minutes_used_today_cannot_make_today_negative():
++    task = make_task(1, days(1), 100)
++
++    alerts = RiskDetector().at_risk_tasks(
++        [task], [120] * 7, TODAY, minutes_used_today=10_000
++    )
++
++    # Today counts as 0, not -9880; tomorrow still has 120.
++    assert alerts[0].buffer == 20
++
++
++def test_minutes_used_today_only_affect_today():
++    # Same weekday next week keeps its full availability.
++    task = make_task(1, days(7), 250)
++    availability = only_on(TODAY, 500)
++
++    alerts = RiskDetector().at_risk_tasks(
++        [task], availability, TODAY, minutes_used_today=500
++    )
++
++    # Today: 500 - 500 = 0. Next week's same weekday: 500. 500 - 250 = 250.
++    assert alerts[0].buffer == 250
++
++
++# --- TC-5.05: missed deadlines ------------------------------------------------
++
++def test_tc_5_05_incomplete_task_past_its_deadline_is_missed():
++    task = make_task(1, days(-1), 180, name="Task 1")
++
++    alerts = RiskDetector().missed_deadlines([task], TODAY)
++
++    assert alerts == [DeadlineAlert(
++        MISSED, task,
++        "Task 1 was due Nov 16 and is not finished. "
++        "Edit the task to choose a new deadline.",
++    )]
++
++
++def test_task_due_today_is_not_missed():
++    assert RiskDetector().missed_deadlines([make_task(1, TODAY, 60)], TODAY) == []
++
++
++def test_completed_task_past_deadline_is_not_missed():
++    task = make_task(1, days(-3), 0, completion_pct=100)
++
++    assert RiskDetector().missed_deadlines([task], TODAY) == []
++
++
++def test_missed_deadlines_are_ordered_oldest_first():
++    tasks = [make_task(1, days(-1), 60), make_task(2, days(-5), 60),
++             make_task(3, days(4), 60)]
++
++    alerts = RiskDetector().missed_deadlines(tasks, TODAY)
++
++    assert [alert.task.id for alert in alerts] == [2, 1]
++
++
++def test_alert_exposes_task_and_message_for_templates():
++    task = make_task(7, days(-1), 60)
++
++    alert = RiskDetector().missed_deadlines([task], TODAY)[0]
++
++    assert alert.task is task
++    assert alert.kind == MISSED
++    assert alert.buffer is None
++    with pytest.raises(AttributeError):
++        alert.message = "changed"  # alerts are immutable
++
++
++@pytest.mark.parametrize("minutes, text", [
++    (0, "0h 00m"), (59, "0h 59m"), (60, "1h 00m"), (725, "12h 05m"), (-80, "1h 20m"),
++])
++def test_format_minutes(minutes, text):
++    assert format_minutes(minutes) == text
+diff --git a/tests/test_schedule_service.py b/tests/test_schedule_service.py
+index 6e3918b..e343de0 100644
+--- a/tests/test_schedule_service.py
++++ b/tests/test_schedule_service.py
+@@ -1,4 +1,5 @@
+ # Test cases given by AI
++# Assertions updated for minutes_used_today by AI (Claude Opus 5.5), see Prompts/prompt1.txt
+ # Prompt "given design doc" write me tests that cover all functionality of the schedule services, including edge cases and error handling. Use pytest. Make sure that the tests are comprehensive and when given impossible test case to test failures make sure overdue tasks are of the lowest priority possible. 
+ 
+ from datetime import date, timedelta
+@@ -76,7 +77,7 @@ def test_regenerate_passes_inputs_and_saves_generated_entries(dependencies):
+     dependencies[1].list_incomplete.assert_called_once_with(USER_ID)
+     dependencies[2].get_week.assert_called_once_with(USER_ID)
+     dependencies[4].generate.assert_called_once_with(
+-        dependencies[0], [60] * 7, TODAY, set()
++        dependencies[0], [60] * 7, TODAY, set(), minutes_used_today=0
+     )
+     dependencies[3].replace_for_user.assert_called_once_with(
+         USER_ID, dependencies[5]
+@@ -94,10 +95,10 @@ def test_regenerate_uses_risk_detector_ids_and_explicit_today(dependencies):
+     service.regenerate(USER_ID, explicit_today)
+ 
+     detector.at_risk_tasks.assert_called_once_with(
+-        dependencies[0], [60] * 7, explicit_today
++        dependencies[0], [60] * 7, explicit_today, minutes_used_today=0
+     )
+     dependencies[4].generate.assert_called_once_with(
+-        dependencies[0], [60] * 7, explicit_today, {2}
++        dependencies[0], [60] * 7, explicit_today, {2}, minutes_used_today=0
+     )
+ 
+ 
+@@ -193,7 +194,7 @@ def test_get_alerts_returns_missed_before_at_risk(dependencies):
+     assert service.get_alerts(USER_ID) == missed + at_risk
+     detector.missed_deadlines.assert_called_once_with(dependencies[0], TODAY)
+     detector.at_risk_tasks.assert_called_once_with(
+-        dependencies[0], [60] * 7, TODAY
++        dependencies[0], [60] * 7, TODAY, minutes_used_today=0
+     )
+ 
+ 
+diff --git a/tests/test_tasks.py b/tests/test_tasks.py
+index 25aba2d..6470492 100644
+--- a/tests/test_tasks.py
++++ b/tests/test_tasks.py
+@@ -153,6 +153,11 @@ def test_task_pages_use_configured_local_date(monkeypatch):
+     monkeypatch.setattr(task_routes, "_task_service", lambda: SimpleNamespace(
+         list_tasks=lambda user_id: [task],
+     ))
++    # Updated by AI (Claude Opus 5.5), Prompts/prompt1.txt: the Tasks page now
++    # also asks the schedule service for deadline alerts.
++    monkeypatch.setattr(task_routes, "_schedule_service", lambda: SimpleNamespace(
++        get_alerts=lambda user_id, today: [],
++    ))
+     app = create_app({
+         "TESTING": True, "SECRET_KEY": "test", "SUPABASE_CLIENT": FakeAuthClient(),
+         "APP_TIMEZONE": "America/New_York",

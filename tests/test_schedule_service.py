@@ -1,4 +1,5 @@
 # Test cases given by AI
+# Assertions updated for minutes_used_today by AI (Claude Opus 5.5), see Prompts/prompt1.txt
 # Prompt "given design doc" write me tests that cover all functionality of the schedule services, including edge cases and error handling. Use pytest. Make sure that the tests are comprehensive and when given impossible test case to test failures make sure overdue tasks are of the lowest priority possible. 
 
 from datetime import date, timedelta
@@ -76,7 +77,7 @@ def test_regenerate_passes_inputs_and_saves_generated_entries(dependencies):
     dependencies[1].list_incomplete.assert_called_once_with(USER_ID)
     dependencies[2].get_week.assert_called_once_with(USER_ID)
     dependencies[4].generate.assert_called_once_with(
-        dependencies[0], [60] * 7, TODAY, set()
+        dependencies[0], [60] * 7, TODAY, set(), minutes_used_today=0
     )
     dependencies[3].replace_for_user.assert_called_once_with(
         USER_ID, dependencies[5]
@@ -94,10 +95,10 @@ def test_regenerate_uses_risk_detector_ids_and_explicit_today(dependencies):
     service.regenerate(USER_ID, explicit_today)
 
     detector.at_risk_tasks.assert_called_once_with(
-        dependencies[0], [60] * 7, explicit_today
+        dependencies[0], [60] * 7, explicit_today, minutes_used_today=0
     )
     dependencies[4].generate.assert_called_once_with(
-        dependencies[0], [60] * 7, explicit_today, {2}
+        dependencies[0], [60] * 7, explicit_today, {2}, minutes_used_today=0
     )
 
 
@@ -193,7 +194,7 @@ def test_get_alerts_returns_missed_before_at_risk(dependencies):
     assert service.get_alerts(USER_ID) == missed + at_risk
     detector.missed_deadlines.assert_called_once_with(dependencies[0], TODAY)
     detector.at_risk_tasks.assert_called_once_with(
-        dependencies[0], [60] * 7, TODAY
+        dependencies[0], [60] * 7, TODAY, minutes_used_today=0
     )
 
 

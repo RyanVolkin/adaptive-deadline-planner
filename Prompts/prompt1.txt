@@ -1,0 +1,94 @@
+Prompt 1
+========
+AI tool: Claude Code (model: Claude Opus 5.5)
+Date: November 29, 2026
+Code from this prompt is marked in the source with comments that say
+"AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt".
+The full code changes are in Prompts/prompt1.diff, next to this file.
+
+Context given before the prompt
+-------------------------------
+- A text from Ryan about the warning system: deadline warnings never appear,
+  and logging work done today should take that time out of today's
+  availability before rescheduling the day.
+- The team's functional testing document
+  (Adaptive_Deadline_Planner_Functional_Testing.docx.pdf, version 0.2,
+  Nov. 9, 2026), attached to the prompt.
+
+Prompt
+------
+Fix the warning system by creating RiskDetector with the methods used by ScheduleService
+Fix work logging by adding a radio bubble choice between 'done today' and 'done earlier'. work done today should subtract from your availability for today
+create thorough tests for both of these fixes based on our functional test descriptions
+create a folder in the root of the project called Prompts, save this as prompt1.txt and save a diff of your work next to it
+
+Response
+--------
+Both fixes are done.
+
+1. Warning system
+   Cause: ScheduleService calls risk_detector.missed_deadlines() and
+   risk_detector.at_risk_tasks(), but no RiskDetector class existed and
+   every page built ScheduleService without one. So get_alerts() always
+   returned an empty list and at-risk tasks were never moved up.
+
+   Fix:
+   - New app/domain/risk.py with RiskDetector and DeadlineAlert (kind, task,
+     message, buffer).
+   - missed_deadlines(tasks, today): unfinished tasks whose deadline is
+     before today.
+   - at_risk_tasks(tasks, availability, today, minutes_used_today=0): goes
+     through deadlines in order. For each one it compares all work due by
+     that deadline with the minutes available from today through that
+     deadline. The deadline is at risk when 300 or fewer minutes are left
+     over. This matches TC-5.01 (720 - 480 = 240, at risk) and TC-5.03
+     (300 at risk, 301 not at risk, 299 at risk).
+   - New app/services/factory.py: build_schedule_service() is used by the
+     home page, the task routes and the availability route, so all of them
+     get the risk detector. The home page now uses APP_TIMEZONE for today
+     instead of the server's date.today().
+   - Alerts are shown on the Daily Plan and on the Tasks page (shared
+     template app/templates/_alerts.html). A missed deadline includes a
+     "Reschedule" link to the task's edit page (TC-5.05).
+
+2. Logging work done today
+   - The Log Work form has two radio buttons: "Done today" (selected by
+     default) and "Done earlier".
+   - New migration sql/003_work_date.sql adds a nullable work_date column to
+     work_records. "Done today" saves the local date. "Done earlier" saves
+     NULL.
+   - WorkRecordRepository.minutes_on_date() adds up the minutes the user
+     logged as done today, across all of their tasks.
+   - ScheduleService subtracts those minutes from today's availability (never
+     going below 0) before it schedules and before it checks risk.
+     Scheduler.generate() takes a new minutes_used_today argument. Only
+     today is reduced, not the same weekday in later weeks.
+   - Estimates are calculated the same way for both choices. The choice only
+     changes how much of today is still free.
+   - A missing or unknown choice is rejected with "Choose whether the work
+     was done today or earlier." and nothing is saved.
+
+Tests (206 total, all passing, including database tests run locally against
+PostgreSQL 18):
+- tests/test_risk.py (29 tests): RiskDetector unit tests for TC-3.02,
+  TC-5.01, TC-5.03 and TC-5.05, how earlier deadlines use up time for
+  later ones, ignoring completed and overdue tasks, minutes used today, and
+  alert messages.
+- tests/test_done_today.py (29 tests): Scheduler, ScheduleService and
+  ProgressService unit tests, plus Log Work page tests for the radio
+  buttons, defaults, invalid choices and keeping the selection after an
+  error.
+- tests/test_functional_alerts_and_work.py (14 tests): end-to-end tests
+  through the web pages with a real database. They follow TC-3.02, TC-3.13,
+  TC-5.01, TC-5.03, TC-5.05, W-01, W-02 and W-03, plus Ryan's example
+  (240-minute task due tomorrow, 120 minutes a day: after logging 60 minutes
+  done today, today has 60 minutes planned, not 120).
+- Existing tests updated for the new arguments: test_schedule_service.py,
+  test_log_work.py and test_tasks.py.
+- Each fix was broken on purpose to confirm the tests catch it: removing
+  the today subtraction failed 8 tests, using < instead of <= for the
+  300-minute boundary failed 4, and not adding up earlier deadlines failed 1.
+
+Required before deploying: run sql/003_work_date.sql on the Supabase
+database. The deployed app will fail to log work until the work_date column
+exists.

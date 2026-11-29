@@ -17,7 +17,8 @@ class ScheduleEntry:
 class Scheduler:
     _PRIORITY_ORDER = {"high": 0, "medium": 1, "low": 2}
 
-    def generate(self, tasks, availability, today, at_risk_ids):
+    def generate(self, tasks, availability, today, at_risk_ids,
+                 minutes_used_today=0):
         schedulable = [
             task for task in tasks
             if task.remaining_work > 0 and task.deadline >= today
@@ -33,6 +34,9 @@ class Scheduler:
         while current_day <= latest_deadline:
             capacities[current_day] = availability[current_day.weekday()]
             current_day += timedelta(days=1)
+        # AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt
+        # Work logged as done today has already used part of today's time.
+        capacities[today] = max(0, capacities[today] - minutes_used_today)
 
         capacity_days = sorted(
             day for day, capacity in capacities.items() if capacity > 0

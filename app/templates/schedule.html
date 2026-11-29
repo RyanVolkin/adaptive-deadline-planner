@@ -35,16 +35,7 @@
     </div>
   {% endif %}
 
-  {% if alerts %}
-    <div class="form-errors" role="alert">
-      <strong>Needs attention</strong>
-      <ul>
-        {% for alert in alerts %}
-          <li>{{ alert.message }}</li>
-        {% endfor %}
-      </ul>
-    </div>
-  {% endif %}
+  {% include "_alerts.html" %}
 
   {% if view == "weekly" %}
     <div class="weekly-plan">

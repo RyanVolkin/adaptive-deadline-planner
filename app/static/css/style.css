@@ -470,3 +470,48 @@ td:last-child a:focus {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt */
+.done-when {
+  border: 1px solid var(--color-border);
+  border-radius: 0.45rem;
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+}
+
+.done-when legend {
+  color: var(--color-subtle-text);
+  font-weight: 600;
+  padding: 0 0.25rem;
+}
+
+.form-card form .done-when label {
+  align-items: center;
+  color: var(--color-text);
+  display: inline-flex;
+  font-weight: 400;
+  gap: 0.4rem;
+  margin-right: 1.25rem;
+}
+
+.form-card form .done-when input[type="radio"] {
+  display: inline;
+  margin: 0;
+  width: auto;
+}
+
+.done-when small {
+  color: var(--color-subtle-text);
+  display: block;
+  margin-top: 0.5rem;
+}
+
+.deadline-alerts ul {
+  margin: 0.5rem 0 0;
+}
+
+.deadline-alerts a {
+  color: var(--color-danger);
+  font-weight: 700;
+  margin-left: 0.35rem;
+}

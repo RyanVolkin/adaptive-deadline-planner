@@ -52,6 +52,22 @@
                  value="{{ data.get('completion_pct', task.completion_pct) if is_submitted_task else task.completion_pct }}"
                  required>
         </p>
+        {# AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt #}
+        {% set done_when = data.get('done_when', 'today') if is_submitted_task else 'today' %}
+        <fieldset class="done-when">
+          <legend>When did you do this work?</legend>
+          <label for="done-today-{{ task.id }}">
+            <input id="done-today-{{ task.id }}" name="done_when" type="radio" value="today"
+                   {% if done_when == 'today' %}checked{% endif %}>
+            Done today
+          </label>
+          <label for="done-earlier-{{ task.id }}">
+            <input id="done-earlier-{{ task.id }}" name="done_when" type="radio" value="earlier"
+                   {% if done_when == 'earlier' %}checked{% endif %}>
+            Done earlier
+          </label>
+          <small>Work done today is taken out of today's available time, and the rest of today is replanned.</small>
+        </fieldset>
         <button type="submit">Save progress</button>
       </form>
     </details>

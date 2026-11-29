@@ -12,6 +12,7 @@
     <a class="add-task" href="{{ url_for('tasks.create_task') }}">+ Add task</a>
   </header>
   {% for message in get_flashed_messages() %}<p class="flash-message" role="status">{{ message }}</p>{% endfor %}
+  {% include "_alerts.html" %}
 {% if tasks %}
   <div class="table-card">
     <table>

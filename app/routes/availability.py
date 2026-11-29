@@ -2,32 +2,21 @@ import secrets
 from flask import Blueprint, abort, flash, redirect, render_template, request, session, url_for
 from app.db import get_db, transaction
 from app.domain.availability import WEEKDAYS
-from app.domain.scheduling import Scheduler
-from app.repositories import (
-    AvailabilityRepository,
-    ScheduleRepository,
-    TaskRepository,
-)
-from app.services.availability_service import AvailabilityService
-from app.services.schedule_service import ScheduleService
+from app.services.factory import build_schedule_service
 
 
 availability_bp = Blueprint("availability", __name__, url_prefix="/availability")
 
+# AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt
+# Uses the shared factory so saving availability also applies the risk
+# detector and today's logged work.
 def _availability_service():
     connection = get_db()
-    transaction_for_user = lambda: transaction(connection, session["user_id"])
-    availability_service = AvailabilityService(
-        AvailabilityRepository(connection),
-        None,
-        transaction_for_user,
+    schedule_service = build_schedule_service(
+        connection, lambda: transaction(connection, session["user_id"])
     )
-    availability_service.schedules = ScheduleService(
-        TaskRepository(connection),
-        availability_service,
-        ScheduleRepository(connection),
-        Scheduler(),
-    )
+    availability_service = schedule_service.availability_service
+    availability_service.schedules = schedule_service
     return availability_service
 @availability_bp.before_request    
 def require_login_and_check_form():
