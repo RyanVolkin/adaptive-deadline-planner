@@ -281,7 +281,10 @@ def page_service():
                            remaining_work=90, deadline=date(2026, 12, 1))
     tasks = Mock()
     tasks.list_incomplete.return_value = [task]
-    return SimpleNamespace(tasks=tasks, record_work=Mock())
+    # Updated by AI (Claude Opus 5.5), Prompts/prompt2.txt: schedules added.
+    schedules = Mock()
+    schedules.get_time_today.return_value = None
+    return SimpleNamespace(tasks=tasks, record_work=Mock(), schedules=schedules)
 
 
 def csrf_token(client):

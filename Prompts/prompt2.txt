@@ -1,0 +1,61 @@
+Prompt 2
+========
+AI tool: Claude Code (model: Claude Opus 5.5)
+Date: November 29, 2026
+Code from this prompt is marked in the source with comments that say
+"AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt2.txt".
+The full code changes are in Prompts/prompt2.diff, next to this file.
+
+Context given before the prompt
+-------------------------------
+After prompt 1, logging work as "Done today" correctly reduced today's free
+time in the schedule, but nothing on screen showed it. The Availability page
+still showed the saved weekly value (for example 120 for Sunday), which made
+it look like logging work had no effect. Claude explained that the weekly
+availability is a template and should not change, and suggested a line
+showing today's time left.
+
+Prompt
+------
+add lines to availability, log work, and daily plan which display the remaining availability today
+
+Response
+--------
+All three pages now show a line like:
+
+    Today (Sunday, Nov 29):  2h 00m available  0h 45m logged as done today  1h 15m left
+
+When more work is logged as done today than is available, "left" shows
+0h 00m and the extra time is shown in red, for example "(1h 40m over)".
+
+Changes:
+- app/domain/availability.py: new TimeToday (day, available, used) with
+  `left` and `over` properties. Neither one goes below 0.
+- app/services/schedule_service.py: new get_time_today(user_id, today=None).
+  It returns today's saved availability for today's weekday and the minutes
+  logged as done today (the same number the scheduler subtracts). It
+  returns None until weekly availability has been saved.
+- New template app/templates/_time_today.html, included on the
+  Availability, Log Work and Daily Plan pages. It also shows when those
+  pages are re-shown with form errors.
+- The Daily Plan line always describes today, even when browsing other
+  days.
+- The saved weekly availability is not changed by logging work. Only today's
+  time left is affected.
+- CSS for the line in app/static/css/style.css.
+
+Tests (225 total, all passing, including database tests run locally against
+PostgreSQL 18):
+- tests/test_time_today.py (19 tests): TimeToday left and over;
+  get_time_today with and without saved availability and work records;
+  the line on all three pages before any work, after "Done today", after
+  "Done earlier" (unchanged), when over the limit (220 minutes logged
+  against 120), after saving new availability, on error pages, and while
+  browsing other days. One test checks that the time left matches what the
+  Daily Plan schedules for today.
+- tests/test_log_work.py and tests/test_done_today.py: the fake progress
+  service now includes a `schedules` object.
+- Ignoring the logged minutes and removing the line from Log Work each
+  made 6 of the new tests fail.
+
+No database migration is needed for this change.

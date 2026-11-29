@@ -1,5 +1,7 @@
 from datetime import date, timedelta
 
+from app.domain.availability import TimeToday
+
 
 class ScheduleService:
     def __init__(
@@ -106,6 +108,18 @@ class ScheduleService:
             tasks, availability, today,
             minutes_used_today=self._minutes_used_today(user_id, today),
         )
+
+    # AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt2.txt
+    def get_time_today(self, user_id, today=None):
+        """Today's availability, time logged as done today, and time left.
+
+        Returns None until weekly availability has been saved.
+        """
+        if not self.availability_service.has_availability(user_id):
+            return None
+        today = self.clock() if today is None else today
+        available = self.availability_service.get_week(user_id)[today.weekday()]
+        return TimeToday(today, available, self._minutes_used_today(user_id, today))
 
     # AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt
     def _minutes_used_today(self, user_id, today):

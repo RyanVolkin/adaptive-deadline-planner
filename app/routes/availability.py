@@ -38,7 +38,11 @@ def edit_availability():
         try:
             service.save_week(session["user_id"], request.form)
         except ValueError as error:
-            return render_template("availability.html", weekdays=WEEKDAYS, data=request.form, errors=error.args[0]), 400
+            return render_template(
+                "availability.html", weekdays=WEEKDAYS, data=request.form, errors=error.args[0],
+                # AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt2.txt
+                time_today=service.schedules.get_time_today(session["user_id"]),
+            ), 400
         flash("Availability saved.")
         return redirect(url_for("availability.edit_availability"))
     
@@ -46,4 +50,8 @@ def edit_availability():
     data = {}
     for weekday, minutes in enumerate(week):
         data[f"minutes_{weekday}"] = minutes
-    return render_template("availability.html", weekdays=WEEKDAYS, data=data, errors={})
+    return render_template(
+        "availability.html", weekdays=WEEKDAYS, data=data, errors={},
+        # AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt2.txt
+        time_today=service.schedules.get_time_today(session["user_id"]),
+    )

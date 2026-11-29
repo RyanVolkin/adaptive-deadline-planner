@@ -11,6 +11,7 @@
     </div>
   </header>
   {% for message in get_flashed_messages() %}<p class="flash-message" role="status">{{ message }}</p>{% endfor %}
+  {% include "_time_today.html" %}
   {% if tasks %}
   <div class="work-task-list">
     {% for task in tasks %}

@@ -1,0 +1,488 @@
+diff --git a/app/__init__.py b/app/__init__.py
+index 340a703..4cd7d1d 100644
+--- a/app/__init__.py
++++ b/app/__init__.py
+@@ -76,6 +76,8 @@ def create_app(test_config=None):
+             weekly_plan=schedule_service.get_weekly_plan(user_id, week_start),
+             alerts=schedule_service.get_alerts(user_id, today),
+             availability_needed=not availability_service.has_availability(user_id),
++            # AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt2.txt
++            time_today=schedule_service.get_time_today(user_id, today),
+         )
+ 
+     @app.route("/health")
+diff --git a/app/domain/availability.py b/app/domain/availability.py
+index cc0e480..07798aa 100644
+--- a/app/domain/availability.py
++++ b/app/domain/availability.py
+@@ -1,2 +1,22 @@
++from dataclasses import dataclass
++from datetime import date
++
+ WEEKDAYS = ("Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday")
+ MAX_MINUTES_PER_DAY = 1440 # 24 * 60 = 1440
++
++
++# AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt2.txt
++@dataclass(frozen=True)
++class TimeToday:
++    """Today's saved availability and how much was logged as done today."""
++    day: date
++    available: int
++    used: int
++
++    @property
++    def left(self):
++        return max(0, self.available - self.used)
++
++    @property
++    def over(self):
++        return max(0, self.used - self.available)
+diff --git a/app/routes/availability.py b/app/routes/availability.py
+index fd2a6c5..e69e968 100644
+--- a/app/routes/availability.py
++++ b/app/routes/availability.py
+@@ -38,7 +38,11 @@ def edit_availability():
+         try:
+             service.save_week(session["user_id"], request.form)
+         except ValueError as error:
+-            return render_template("availability.html", weekdays=WEEKDAYS, data=request.form, errors=error.args[0]), 400
++            return render_template(
++                "availability.html", weekdays=WEEKDAYS, data=request.form, errors=error.args[0],
++                # AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt2.txt
++                time_today=service.schedules.get_time_today(session["user_id"]),
++            ), 400
+         flash("Availability saved.")
+         return redirect(url_for("availability.edit_availability"))
+     
+@@ -46,4 +50,8 @@ def edit_availability():
+     data = {}
+     for weekday, minutes in enumerate(week):
+         data[f"minutes_{weekday}"] = minutes
+-    return render_template("availability.html", weekdays=WEEKDAYS, data=data, errors={})
++    return render_template(
++        "availability.html", weekdays=WEEKDAYS, data=data, errors={},
++        # AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt2.txt
++        time_today=service.schedules.get_time_today(session["user_id"]),
++    )
+diff --git a/app/routes/tasks.py b/app/routes/tasks.py
+index 8cfe89e..14fc9ab 100644
+--- a/app/routes/tasks.py
++++ b/app/routes/tasks.py
+@@ -101,6 +101,8 @@ def log_work():
+         errors={},
+         form_task_id=None,
+         data={},
++        # AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt2.txt
++        time_today=service.schedules.get_time_today(session["user_id"]),
+     )
+ 
+ 
+@@ -140,6 +142,8 @@ def log_task_work(task_id):
+             errors=errors,
+             form_task_id=task_id,
+             data=form_data,
++            # AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt2.txt
++            time_today=service.schedules.get_time_today(session["user_id"]),
+         ), 400
+ 
+     flash("Work logged.")
+diff --git a/app/services/schedule_service.py b/app/services/schedule_service.py
+index 763ba58..c9136a8 100644
+--- a/app/services/schedule_service.py
++++ b/app/services/schedule_service.py
+@@ -1,5 +1,7 @@
+ from datetime import date, timedelta
+ 
++from app.domain.availability import TimeToday
++
+ 
+ class ScheduleService:
+     def __init__(
+@@ -107,6 +109,18 @@ class ScheduleService:
+             minutes_used_today=self._minutes_used_today(user_id, today),
+         )
+ 
++    # AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt2.txt
++    def get_time_today(self, user_id, today=None):
++        """Today's availability, time logged as done today, and time left.
++
++        Returns None until weekly availability has been saved.
++        """
++        if not self.availability_service.has_availability(user_id):
++            return None
++        today = self.clock() if today is None else today
++        available = self.availability_service.get_week(user_id)[today.weekday()]
++        return TimeToday(today, available, self._minutes_used_today(user_id, today))
++
+     # AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt1.txt
+     def _minutes_used_today(self, user_id, today):
+         if self.work_records is None:
+diff --git a/app/static/css/style.css b/app/static/css/style.css
+index 107d91d..67ab0b0 100644
+--- a/app/static/css/style.css
++++ b/app/static/css/style.css
+@@ -515,3 +515,24 @@ td:last-child a:focus {
+   font-weight: 700;
+   margin-left: 0.35rem;
+ }
++
++/* AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt2.txt */
++.time-today {
++  background: var(--color-surface);
++  border: 1px solid var(--color-border);
++  border-radius: 0.5rem;
++  color: var(--color-text);
++  display: flex;
++  flex-wrap: wrap;
++  gap: 0.35rem 1rem;
++  margin: 0 0 1.25rem;
++  padding: 0.75rem 1rem;
++}
++
++.time-today-left {
++  color: var(--color-primary);
++}
++
++.time-today-over {
++  color: var(--color-danger);
++}
+diff --git a/app/templates/_time_today.html b/app/templates/_time_today.html
+new file mode 100644
+index 0000000..5a5c0ac
+--- /dev/null
++++ b/app/templates/_time_today.html
+@@ -0,0 +1,10 @@
++{# AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt2.txt #}
++{% if time_today %}
++  <p class="time-today" role="status">
++    <strong>Today ({{ time_today.day.strftime("%A, %b") }} {{ time_today.day.day }}):</strong>
++    <span>{{ time_today.available | hours_minutes }} available</span>
++    <span>{{ time_today.used | hours_minutes }} logged as done today</span>
++    <strong class="time-today-left">{{ time_today.left | hours_minutes }} left</strong>
++    {% if time_today.over %}<span class="time-today-over">({{ time_today.over | hours_minutes }} over)</span>{% endif %}
++  </p>
++{% endif %}
+diff --git a/app/templates/availability.html b/app/templates/availability.html
+index f70e505..c3bc95d 100644
+--- a/app/templates/availability.html
++++ b/app/templates/availability.html
+@@ -6,6 +6,7 @@
+ <section class="form-card">
+ <h1>My availability</h1>
+ {% for message in get_flashed_messages() %}<p role="status">{{ message }}</p>{% endfor %}
++{% include "_time_today.html" %}
+ {% if errors %}
+ <ul class="form-errors" role="alert">
+   {% for message in errors.values() %}<li>{{ message }}</li>{% endfor %}
+diff --git a/app/templates/log_work.html b/app/templates/log_work.html
+index 5f18a26..304914d 100644
+--- a/app/templates/log_work.html
++++ b/app/templates/log_work.html
+@@ -11,6 +11,7 @@
+     </div>
+   </header>
+   {% for message in get_flashed_messages() %}<p class="flash-message" role="status">{{ message }}</p>{% endfor %}
++  {% include "_time_today.html" %}
+   {% if tasks %}
+   <div class="work-task-list">
+     {% for task in tasks %}
+diff --git a/app/templates/schedule.html b/app/templates/schedule.html
+index 22906f3..e36e1cb 100644
+--- a/app/templates/schedule.html
++++ b/app/templates/schedule.html
+@@ -35,6 +35,7 @@
+     </div>
+   {% endif %}
+ 
++  {% include "_time_today.html" %}
+   {% include "_alerts.html" %}
+ 
+   {% if view == "weekly" %}
+diff --git a/tests/test_done_today.py b/tests/test_done_today.py
+index 6b8cb1e..dd72e89 100644
+--- a/tests/test_done_today.py
++++ b/tests/test_done_today.py
+@@ -281,7 +281,10 @@ def page_service():
+                            remaining_work=90, deadline=date(2026, 12, 1))
+     tasks = Mock()
+     tasks.list_incomplete.return_value = [task]
+-    return SimpleNamespace(tasks=tasks, record_work=Mock())
++    # Updated by AI (Claude Opus 5.5), Prompts/prompt2.txt: schedules added.
++    schedules = Mock()
++    schedules.get_time_today.return_value = None
++    return SimpleNamespace(tasks=tasks, record_work=Mock(), schedules=schedules)
+ 
+ 
+ def csrf_token(client):
+diff --git a/tests/test_log_work.py b/tests/test_log_work.py
+index 6e886c2..f595cdb 100644
+--- a/tests/test_log_work.py
++++ b/tests/test_log_work.py
+@@ -33,7 +33,11 @@ def make_service():
+     )
+     tasks = Mock()
+     tasks.list_incomplete.return_value = [task]
+-    return SimpleNamespace(tasks=tasks, record_work=Mock())
++    # Updated by AI (Claude Opus 5.5), Prompts/prompt2.txt: the page now asks
++    # the schedule service for today's time left.
++    schedules = Mock()
++    schedules.get_time_today.return_value = None
++    return SimpleNamespace(tasks=tasks, record_work=Mock(), schedules=schedules)
+ 
+ 
+ def csrf_token(client):
+diff --git a/tests/test_time_today.py b/tests/test_time_today.py
+new file mode 100644
+index 0000000..4570b34
+--- /dev/null
++++ b/tests/test_time_today.py
+@@ -0,0 +1,248 @@
++# AI-generated tests (Claude Opus 5.5). Prompt and response: Prompts/prompt2.txt
++# Tests for the "time left today" line on the Availability, Log Work and
++# Daily Plan pages. Unit tests run everywhere; page tests need
++# TEST_DATABASE_URL like the other database tests.
++from datetime import date, datetime, timedelta
++from unittest.mock import Mock
++from zoneinfo import ZoneInfo
++
++import pytest
++
++from app import create_app
++from app.domain.availability import TimeToday
++from app.repositories import TaskRepository
++from app.services.schedule_service import ScheduleService
++from tests.fake_auth import FakeAuthClient
++
++
++TODAY = date(2026, 11, 29)  # a Sunday
++TIMEZONE = "America/New_York"
++
++
++# --- TimeToday ---------------------------------------------------------------
++
++@pytest.mark.parametrize("available, used, left, over", [
++    (120, 0, 120, 0),
++    (120, 60, 60, 0),
++    (120, 120, 0, 0),
++    (120, 220, 0, 100),
++    (0, 30, 0, 30),
++    (0, 0, 0, 0),
++])
++def test_time_today_left_and_over(available, used, left, over):
++    time_today = TimeToday(TODAY, available, used)
++
++    assert (time_today.left, time_today.over) == (left, over)
++
++
++# --- ScheduleService.get_time_today -------------------------------------------
++
++def make_service(has_availability=True, week=None, used=0, work_records=True):
++    availability = Mock()
++    availability.has_availability.return_value = has_availability
++    availability.get_week.return_value = week or [10, 20, 30, 40, 50, 60, 120]
++    records = Mock()
++    records.minutes_on_date.return_value = used
++    return ScheduleService(
++        Mock(), availability, Mock(), Mock(), clock=lambda: TODAY,
++        work_records=records if work_records else None,
++    ), records
++
++
++def test_get_time_today_uses_todays_weekday_and_logged_minutes():
++    service, records = make_service(used=45)
++
++    assert service.get_time_today("user") == TimeToday(TODAY, 120, 45)
++    records.minutes_on_date.assert_called_once_with("user", TODAY)
++
++
++def test_get_time_today_accepts_an_explicit_day():
++    service, records = make_service(used=5)
++    monday = TODAY + timedelta(days=1)
++
++    assert service.get_time_today("user", monday) == TimeToday(monday, 10, 5)
++    records.minutes_on_date.assert_called_once_with("user", monday)
++
++
++def test_get_time_today_is_none_without_saved_availability():
++    service, records = make_service(has_availability=False)
++
++    assert service.get_time_today("user") is None
++    records.minutes_on_date.assert_not_called()
++
++
++def test_get_time_today_without_work_records_counts_nothing_used():
++    service, _ = make_service(work_records=False)
++
++    assert service.get_time_today("user") == TimeToday(TODAY, 120, 0)
++
++
++# --- Pages (PostgreSQL) -------------------------------------------------------------
++
++def local_today():
++    return datetime.now(ZoneInfo(TIMEZONE)).date()
++
++
++@pytest.fixture
++def client(db_connection, db_url, user_id):
++    app = create_app({
++        "TESTING": True, "SECRET_KEY": "test", "SUPABASE_CLIENT": FakeAuthClient(),
++        "DATABASE_URL": db_url, "APP_TIMEZONE": TIMEZONE,
++    })
++    client = app.test_client()
++    with client.session_transaction() as session:
++        session["user_id"] = user_id
++    return client
++
++
++PAGES = ("/availability", "/tasks/log-work", "/")
++
++
++def token(client):
++    client.get("/tasks/new")
++    with client.session_transaction() as session:
++        return session["csrf_token"]
++
++
++def set_availability(client, minutes):
++    data = {f"minutes_{day}": str(minutes) for day in range(7)}
++    data["csrf_token"] = token(client)
++    assert client.post("/availability", data=data).status_code == 302
++
++
++def add_task(client, name, deadline, estimate):
++    assert client.post("/tasks/new", data={
++        "csrf_token": token(client), "name": name, "type": "homework",
++        "priority": "medium", "deadline": deadline.isoformat(),
++        "original_estimate": str(estimate),
++    }).status_code == 302
++
++
++def log_work(client, task_id, minutes, pct, done_when):
++    return client.post(f"/tasks/{task_id}/log-work", data={
++        "csrf_token": token(client), "minutes": str(minutes),
++        "completion_pct": str(pct), "done_when": done_when,
++    })
++
++
++def line(client, path):
++    response = client.get(path)
++    assert response.status_code == 200
++    html = response.data.decode()
++    if 'class="time-today"' not in html:
++        return None
++    start = html.index('class="time-today"')
++    return " ".join(html[start:html.index("</p>", start)].split())
++
++
++def assert_line_everywhere(client, available, used, left, over=None):
++    for path in PAGES:
++        text = line(client, path)
++        assert text is not None, path
++        assert f"{available} available" in text, path
++        assert f"{used} logged as done today" in text, path
++        assert f"{left} left" in text, path
++        if over:
++            assert f"({over} over)" in text, path
++        else:
++            assert "over)" not in text, path
++
++
++def test_no_line_before_availability_is_saved(client):
++    for path in PAGES:
++        assert line(client, path) is None, path
++
++
++def test_line_shows_full_day_before_any_work(client):
++    set_availability(client, 120)
++
++    assert_line_everywhere(client, "2h 00m", "0h 00m", "2h 00m")
++    today = local_today()
++    assert f"Today ({today.strftime('%A, %b')} {today.day}):" in line(client, "/")
++
++
++def test_done_today_lowers_time_left_on_all_three_pages(client, db_connection, user_id):
++    set_availability(client, 120)
++    add_task(client, "Report", local_today() + timedelta(days=1), 240)
++    report = TaskRepository(db_connection).list_by_user(user_id)[0]
++
++    assert log_work(client, report.id, 45, 20, "today").status_code == 302
++
++    assert_line_everywhere(client, "2h 00m", "0h 45m", "1h 15m")
++
++
++def test_done_earlier_does_not_change_time_left(client, db_connection, user_id):
++    set_availability(client, 120)
++    add_task(client, "Report", local_today() + timedelta(days=1), 240)
++    report = TaskRepository(db_connection).list_by_user(user_id)[0]
++
++    assert log_work(client, report.id, 45, 20, "earlier").status_code == 302
++
++    assert_line_everywhere(client, "2h 00m", "0h 00m", "2h 00m")
++
++
++def test_more_work_than_available_shows_zero_left_and_overage(client, db_connection, user_id):
++    # The case from the local check: 220 minutes logged against 120 available.
++    set_availability(client, 120)
++    add_task(client, "Report", local_today() + timedelta(days=1), 400)
++    report = TaskRepository(db_connection).list_by_user(user_id)[0]
++    for minutes, pct in ((100, 25), (20, 26), (100, 50)):
++        assert log_work(client, report.id, minutes, pct, "today").status_code == 302
++
++    assert_line_everywhere(client, "2h 00m", "3h 40m", "0h 00m", over="1h 40m")
++
++
++def test_saving_new_availability_updates_the_line(client, db_connection, user_id):
++    set_availability(client, 120)
++    add_task(client, "Report", local_today() + timedelta(days=1), 240)
++    report = TaskRepository(db_connection).list_by_user(user_id)[0]
++    assert log_work(client, report.id, 30, 10, "today").status_code == 302
++
++    set_availability(client, 90)
++
++    assert_line_everywhere(client, "1h 30m", "0h 30m", "1h 00m")
++    # The weekly values themselves are unchanged by logging work.
++    html = client.get("/availability").data.decode()
++    assert html.count('value="90"') == 7
++
++
++def test_line_matches_what_the_daily_plan_schedules_today(client, db_connection, user_id):
++    set_availability(client, 120)
++    today = local_today()
++    add_task(client, "Report", today + timedelta(days=1), 240)
++    report = TaskRepository(db_connection).list_by_user(user_id)[0]
++    assert log_work(client, report.id, 50, 20, "today").status_code == 302
++
++    planned_today = db_connection.execute(
++        "SELECT COALESCE(SUM(minutes), 0) AS minutes FROM public.schedule_entries "
++        "WHERE user_id = %s AND date = %s", (user_id, today),
++    ).fetchone()["minutes"]
++
++    assert "1h 10m left" in line(client, "/")
++    assert planned_today == 70
++
++
++def test_line_shows_on_log_work_and_availability_errors(client, db_connection, user_id):
++    set_availability(client, 120)
++    add_task(client, "Report", local_today() + timedelta(days=1), 240)
++    report = TaskRepository(db_connection).list_by_user(user_id)[0]
++
++    response = log_work(client, report.id, -5, 20, "today")
++    assert response.status_code == 400
++    assert "2h 00m left" in response.data.decode()
++
++    data = {f"minutes_{day}": "120" for day in range(7)}
++    data.update(minutes_0="abc", csrf_token=token(client))
++    response = client.post("/availability", data=data)
++    assert response.status_code == 400
++    assert "2h 00m left" in response.data.decode()
++
++
++def test_daily_plan_line_stays_on_today_when_browsing_other_days(client):
++    set_availability(client, 120)
++    other_day = local_today() + timedelta(days=3)
++
++    text = line(client, f"/?view=daily&date={other_day.isoformat()}")
++
++    today = local_today()
++    assert f"Today ({today.strftime('%A, %b')} {today.day}):" in text
