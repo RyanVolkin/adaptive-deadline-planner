@@ -14,7 +14,7 @@
       <a href="{{ url_for('index') }}">Daily Plan</a>
       <a href="{{ url_for('tasks.list_tasks') }}">Tasks</a>
       <a href="{{ url_for('availability.edit_availability') }}">Availability</a>
-      <a href="{{ url_for('tasks.list_tasks') }}">Log Work</a>
+      <a href="{{ url_for('tasks.log_work') }}">Log Work</a>
       <form action="{{ url_for('auth.logout') }}" method="post">
         <button type="submit">Log out</button>
       </form>

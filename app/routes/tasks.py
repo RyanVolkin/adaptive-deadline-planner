@@ -15,6 +15,7 @@ from app.repositories import (
 from app.domain.task import PRIORITIES, TASK_TYPES
 from app.domain.scheduling import Scheduler
 from app.services.availability_service import AvailabilityService
+from app.services.progress_service import ProgressService
 from app.services.schedule_service import ScheduleService
 from app.services.task_service import TaskNotFound, TaskService
 
@@ -50,6 +51,28 @@ def _task_service():
     )
 
 
+def _progress_service():
+    connection = get_db()
+    transaction_for_user = lambda: transaction(connection, session["user_id"])
+    availability_service = AvailabilityService(
+        AvailabilityRepository(connection), None, transaction_for_user
+    )
+    schedule_service = ScheduleService(
+        TaskRepository(connection),
+        availability_service,
+        ScheduleRepository(connection),
+        Scheduler(),
+    )
+    return ProgressService(
+        TaskRepository(connection),
+        WorkRecordRepository(connection),
+        EstimationEngine(),
+        schedule_service,
+        transaction_for_user,
+        clock=_now,
+    )
+
+
 @tasks_bp.before_request
 def require_login_and_check_form():
     if "user_id" not in session:
@@ -76,6 +99,55 @@ def list_tasks():
         "tasks.html", tasks=_task_service().list_tasks(session["user_id"]),
         today=_now().date(),
     )
+
+
+@tasks_bp.get("/log-work")
+def log_work():
+    service = _progress_service()
+    return render_template(
+        "log_work.html",
+        tasks=service.tasks.list_incomplete(session["user_id"]),
+        errors={},
+        form_task_id=None,
+        data={},
+    )
+
+
+@tasks_bp.post("/<int:task_id>/log-work")
+def log_task_work(task_id):
+    service = _progress_service()
+    form_data = request.form
+    errors = {}
+    try:
+        minutes = int(form_data.get("minutes", ""))
+    except ValueError:
+        errors["minutes"] = "Enter a whole number of minutes, zero or more."
+    try:
+        completion_pct = int(form_data.get("completion_pct", ""))
+    except ValueError:
+        errors["completion_pct"] = "Enter a whole percentage between 0 and 100."
+
+    if not errors:
+        try:
+            service.record_work(
+                session["user_id"], task_id, minutes, completion_pct
+            )
+        except TaskNotFound:
+            abort(404)
+        except ValueError as error:
+            errors = error.args[0]
+
+    if errors:
+        return render_template(
+            "log_work.html",
+            tasks=service.tasks.list_incomplete(session["user_id"]),
+            errors=errors,
+            form_task_id=task_id,
+            data=form_data,
+        ), 400
+
+    flash("Work logged.")
+    return redirect(url_for("tasks.log_work"))
 
 
 

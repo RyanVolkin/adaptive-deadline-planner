@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+
+{% block title %}Log work{% endblock %}
+
+{% block content %}
+<section class="tasks-page">
+  <header class="tasks-header">
+    <div>
+      <h1>Log work</h1>
+      <p>Record time spent and update your progress on an active task.</p>
+    </div>
+  </header>
+  {% for message in get_flashed_messages() %}<p class="flash-message" role="status">{{ message }}</p>{% endfor %}
+  {% if tasks %}
+  <div class="work-task-list">
+    {% for task in tasks %}
+    {% set is_submitted_task = task.id == form_task_id %}
+    <details class="form-card work-task-card" {% if is_submitted_task and errors %}open{% endif %}>
+      <summary>
+        <h2>{{ task.name }}</h2>
+        <dl class="work-task-summary">
+          <div>
+            <dt>Complete</dt>
+            <dd>{{ task.completion_pct }}%</dd>
+          </div>
+          <div>
+            <dt>Remain</dt>
+            <dd>{{ task.remaining_work | hours_minutes }}</dd>
+          </div>
+          <div>
+            <dt>Due</dt>
+            <dd>{{ task.deadline }}</dd>
+          </div>
+        </dl>
+      </summary>
+      {% if is_submitted_task and errors %}
+      <ul class="form-errors" role="alert">
+        {% for message in errors.values() %}<li>{{ message }}</li>{% endfor %}
+      </ul>
+      {% endif %}
+      <form class="work-task-form" action="{{ url_for('tasks.log_task_work', task_id=task.id) }}" method="post">
+        <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
+        <p>
+          <label for="minutes-{{ task.id }}">Time worked (minutes)</label>
+          <input id="minutes-{{ task.id }}" name="minutes" type="number" min="0" max="2147483647" step="1"
+                 value="{{ data.get('minutes', '') if is_submitted_task else '' }}" required>
+        </p>
+        <p>
+          <label for="completion-{{ task.id }}">Progress after this session (%)</label>
+          <input id="completion-{{ task.id }}" name="completion_pct" type="number"
+                 min="{{ task.completion_pct }}" max="100" step="1"
+                 value="{{ data.get('completion_pct', task.completion_pct) if is_submitted_task else task.completion_pct }}"
+                 required>
+        </p>
+        <button type="submit">Save progress</button>
+      </form>
+    </details>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty-state">
+    <h2>No active tasks</h2>
+    <p>Add a task before you can log work.</p>
+    <a class="add-task" href="{{ url_for('tasks.create_task') }}">Add a task</a>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}
