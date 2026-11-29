@@ -1,0 +1,10 @@
+{# AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt2.txt #}
+{% if time_today %}
+  <p class="time-today" role="status">
+    <strong>Today ({{ time_today.day.strftime("%A, %b") }} {{ time_today.day.day }}):</strong>
+    <span>{{ time_today.available | hours_minutes }} available</span>
+    <span>{{ time_today.used | hours_minutes }} logged as done today</span>
+    <strong class="time-today-left">{{ time_today.left | hours_minutes }} left</strong>
+    {% if time_today.over %}<span class="time-today-over">({{ time_today.over | hours_minutes }} over)</span>{% endif %}
+  </p>
+{% endif %}

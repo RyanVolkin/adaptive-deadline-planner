@@ -6,6 +6,7 @@
 <section class="form-card">
 <h1>My availability</h1>
 {% for message in get_flashed_messages() %}<p role="status">{{ message }}</p>{% endfor %}
+{% include "_time_today.html" %}
 {% if errors %}
 <ul class="form-errors" role="alert">
   {% for message in errors.values() %}<li>{{ message }}</li>{% endfor %}

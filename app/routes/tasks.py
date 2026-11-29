@@ -101,6 +101,8 @@ def log_work():
         errors={},
         form_task_id=None,
         data={},
+        # AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt2.txt
+        time_today=service.schedules.get_time_today(session["user_id"]),
     )
 
 
@@ -140,6 +142,8 @@ def log_task_work(task_id):
             errors=errors,
             form_task_id=task_id,
             data=form_data,
+            # AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt2.txt
+            time_today=service.schedules.get_time_today(session["user_id"]),
         ), 400
 
     flash("Work logged.")

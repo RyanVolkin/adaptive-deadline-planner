@@ -76,6 +76,8 @@ def create_app(test_config=None):
             weekly_plan=schedule_service.get_weekly_plan(user_id, week_start),
             alerts=schedule_service.get_alerts(user_id, today),
             availability_needed=not availability_service.has_availability(user_id),
+            # AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt2.txt
+            time_today=schedule_service.get_time_today(user_id, today),
         )
 
     @app.route("/health")
