@@ -16,8 +16,9 @@
     <nav class="schedule-views" aria-label="Schedule views">
       <a class="{{ 'active' if view == 'daily' else '' }}"
          href="{{ url_for('index', view='daily', date=selected_date.isoformat()) }}">Daily</a>
+      {# AI-generated change (ChatGPT). #}
       <a class="{{ 'active' if view == 'weekly' else '' }}"
-         href="{{ url_for('index', view='weekly', date=week_start.isoformat()) }}">Weekly</a>
+         href="{{ url_for('index', view='weekly', date=selected_date.isoformat()) }}">Weekly</a>
     </nav>
   </header>
   <nav class="schedule-navigation" aria-label="{{ view | capitalize }} plan navigation">
