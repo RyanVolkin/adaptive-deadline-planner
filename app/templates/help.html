@@ -1,0 +1,53 @@
+{# AI-generated code (ChatGPT). #}
+{% extends "base.html" %}
+
+{% block title %}Help | Adaptive Deadline Planner{% endblock %}
+
+{% block content %}
+<section class="form-card">
+  <h1>Help</h1>
+  <p>The planner uses your deadlines, estimates and available study time to build a schedule.
+     Log in or register to save your tasks and availability.</p>
+
+  <h2>Set your availability</h2>
+  <p>Open Availability and enter whole minutes for each day from Monday to Sunday.
+     Use 0 for a day when you cannot work. Each value must be between 0 and 1440.
+     Click Save availability to save the values and rebuild your plan.</p>
+
+  <h2>Add or change tasks</h2>
+  <p>Open Tasks and click + Add task. Enter a name, type, priority, deadline and original
+     estimate in minutes. The deadline must be today or later, and the estimate must
+     be a positive whole number. Click Save task.</p>
+  <p>Use Edit to change an unfinished task. Delete opens a confirmation page and removes
+     the task, its work records and its schedule entries. There is no undo.</p>
+
+  <h2>Record work</h2>
+  <p>Open Log Work and click a task name to expand its form. Time worked is the minutes
+     spent on this entry. Progress after this session is the task's total completion,
+     not just the percentage completed during this session.</p>
+  <p>For example, if the task was 20% complete and is now 40% complete, enter 40.
+     Progress cannot go backwards. You can enter zero minutes if you increase completion.</p>
+  <p>Choose Done today to subtract the logged minutes from today's available time.
+     Choose Done earlier for previous work so it does not use today's time again.
+     Click Save progress to update the estimate and schedule.</p>
+  <p>At 100%, the task becomes Completed and has no remaining work. Completed tasks
+     can be deleted, but cannot be edited or receive more work entries.</p>
+
+  <h2>Read your estimates</h2>
+  <ul>
+    <li><strong>Estimate:</strong> the starting estimate, adjusted using completed tasks of the same type.</li>
+    <li><strong>Adjusted:</strong> the estimated total time after considering logged work and progress.</li>
+    <li><strong>Remaining:</strong> the estimated time still needed to finish.</li>
+    <li><strong>Done:</strong> the overall completion percentage you entered.</li>
+  </ul>
+
+  <h2>Use your plan and warnings</h2>
+  <p>Daily Plan shows the work assigned to a day. Use Weekly to see the week, Previous
+     and Next to move between dates, and Today to return to the current date.</p>
+  <p>A missed-deadline warning means an unfinished task is overdue. An at-risk warning
+     means little or no spare time remains before a deadline. A stated shortage means
+     the work does not fit. Review your tasks and availability when you see a warning.</p>
+  <p>If a new day's plan is empty while unfinished work remains assigned to yesterday,
+     open Availability and save the existing values to rebuild it.</p>
+</section>
+{% endblock %}

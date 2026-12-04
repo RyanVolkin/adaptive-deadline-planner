@@ -80,6 +80,11 @@ def create_app(test_config=None):
             time_today=schedule_service.get_time_today(user_id, today),
         )
 
+    # AI-generated code (ChatGPT).
+    @app.route("/help")
+    def help_page():
+        return render_template("help.html")
+
     @app.route("/health")
     def health_check():
         return jsonify({"status": "healthy"}), 200
