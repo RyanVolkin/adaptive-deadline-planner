@@ -26,13 +26,17 @@ def login():
 @auth_bp.route("/register", methods=["GET", "POST"])
 def register():
     error = None
+    message = None
     if request.method == "POST":
         user, error = _auth_service().register(
             request.form.get("email"), request.form.get("password")
         )
         if user:
-            return redirect(url_for("index"))
-    return render_template("auth.html", mode="register", error=error)
+            # AI-generated change (ChatGPT).
+            if "user_id" in session:
+                return redirect(url_for("index"))
+            message = "Check your email to confirm your account, then log in."
+    return render_template("auth.html", mode="register", error=error, message=message)
 
 
 @auth_bp.post("/logout")

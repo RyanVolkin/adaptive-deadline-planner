@@ -1,4 +1,5 @@
 # AI-generated tests (ChatGPT).
+from contextlib import nullcontext
 from datetime import date, timedelta
 from html.parser import HTMLParser
 from unittest.mock import Mock
@@ -50,6 +51,7 @@ def page(monkeypatch):
     service.get_time_today.return_value = None
     service.availability_service.has_availability.return_value = True
     monkeypatch.setattr("app.get_db", lambda: None)
+    monkeypatch.setattr("app.transaction", lambda connection, user_id: nullcontext())
     monkeypatch.setattr("app.build_schedule_service", lambda connection: service)
     monkeypatch.setattr("app.local_today", lambda: TODAY)
     app = create_app({
