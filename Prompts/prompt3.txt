@@ -1,0 +1,68 @@
+Prompt 3
+========
+AI tool: ChatGPT
+
+Context given before the prompt
+-------------------------------
+The October 21, 2026 CI run for task-service PR #23 collected 73 tests.
+There were 56 passing tests and 17 setup errors. The failure message was
+"TEST_DATABASE_URL is required in CI" at tests/conftest.py:17.
+
+Prompt
+------
+My task-service PR #23 failed CI and I'm not sure why. The October 21 run collected 73 tests, with 56 passing and 17 setup errors. It says "TEST_DATABASE_URL is required in CI" at tests/conftest.py:17. Did I break something in the task code? Here's the fixture:
+
+    @pytest.fixture(scope="session")
+    def db_url():
+        admin_url = os.environ.get("TEST_DATABASE_URL")
+        if not admin_url:
+            if os.environ.get("CI") == "true":
+                pytest.fail("TEST_DATABASE_URL is required in CI.")
+
+Response
+--------
+This error is coming from test setup, before the affected tests reach your task code's assertions.
+
+The fixture raises that message when both of these are true:
+
+- TEST_DATABASE_URL is missing or empty.
+- CI is set to "true".
+
+That explains the setup errors. It doesn't tell you whether the task code itself is correct yet, because those tests haven't reached their assertions.
+
+Check .github/workflows/ci.yml: does the test job start a database service and set TEST_DATABASE_URL?
+
+Follow-up prompt
+----------------
+No, there's no database service in ci.yml. It runs directly on ubuntu-latest, not in a container. Under jobs.test it's just runs-on and then steps, and I don't see TEST_DATABASE_URL anywhere. What should I add? Or should I just remove that check from the fixture?
+
+Follow-up response
+------------------
+Keep the fixture check. The fix belongs in the CI workflow.
+
+Add the database service and connection URL
+
+In .github/workflows/ci.yml, add these blocks under jobs.test. Both services and env should be at the same indentation level as runs-on and steps. Keep your existing steps below them:
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+
+Why this fixes the setup issue
+
+- services.postgres starts the test database.
+- The job-level env supplies the connection URL that your fixture reads.
+- localhost:5432 is appropriate for the setup you described: the job runs directly on the runner, and the service's port is mapped to it.
+
+Use this URL only for the disposable CI database, not a deployed database. Rerun the workflow after the change. Once the tests get past setup, their results can tell you whether there are any separate task-code failures.
