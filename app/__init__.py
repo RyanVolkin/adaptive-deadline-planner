@@ -8,7 +8,7 @@ from app.routes.auth import auth_bp
 from app.routes.tasks import tasks_bp
 from app.routes.availability import availability_bp
 from app.db import close_db
-from app.db import get_db
+from app.db import get_db, transaction
 from app.services.factory import build_schedule_service, local_today
 
 
@@ -63,22 +63,26 @@ def create_app(test_config=None):
             selected_date = today
         week_start = selected_date - timedelta(days=selected_date.weekday())
         navigation_step = timedelta(days=7 if view == "weekly" else 1)
-        return render_template(
-            "schedule.html",
-            today=today,
-            selected_date=selected_date,
-            week_start=week_start,
-            week_end=week_start + timedelta(days=6),
-            previous_date=selected_date - navigation_step,
-            next_date=selected_date + navigation_step,
-            view=view,
-            plan=schedule_service.get_daily_plan(user_id, selected_date),
-            weekly_plan=schedule_service.get_weekly_plan(user_id, week_start),
-            alerts=schedule_service.get_alerts(user_id, today),
-            availability_needed=not availability_service.has_availability(user_id),
-            # AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt2.txt
-            time_today=schedule_service.get_time_today(user_id, today),
-        )
+        # AI-generated code (ChatGPT).
+        # Rebuild from today, even when browsing a different date.
+        with transaction(connection, user_id):
+            schedule_service.regenerate(user_id, today=today)
+            return render_template(
+                "schedule.html",
+                today=today,
+                selected_date=selected_date,
+                week_start=week_start,
+                week_end=week_start + timedelta(days=6),
+                previous_date=selected_date - navigation_step,
+                next_date=selected_date + navigation_step,
+                view=view,
+                plan=schedule_service.get_daily_plan(user_id, selected_date),
+                weekly_plan=schedule_service.get_weekly_plan(user_id, week_start),
+                alerts=schedule_service.get_alerts(user_id, today),
+                availability_needed=not availability_service.has_availability(user_id),
+                # AI-generated code (Claude Opus 5.5). Prompt and response: Prompts/prompt2.txt
+                time_today=schedule_service.get_time_today(user_id, today),
+            )
 
     # AI-generated code (ChatGPT).
     @app.route("/help")

@@ -15,9 +15,10 @@ class AuthService:
                 return None, "Unable to create account."
         except Exception:
             return None, "Unable to create account."
-        
+        # AI-generated change (ChatGPT).
         session.clear()
-        session["user_id"] = user.id
+        if response.session is not None:
+            session["user_id"] = user.id
 
         return user, None
 
